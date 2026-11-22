@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="theme-color" content="#16294d">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Quét kiểm kê</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  :root {
+    --navy:#16294d; --navy2:#22407a; --blue:#2563eb; --green:#16a34a; --red:#dc2626; --amber:#f59e0b;
+    --grey:#94a3b8; --bg:#eef2f7; --card:#fff; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --r:16px;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; background:var(--bg); color:var(--ink); }
+  body { font-family:-apple-system, "Segoe UI", Roboto, Arial, sans-serif; font-size:15px; line-height:1.35; padding-bottom:calc(76px + env(safe-area-inset-bottom)); }
+  button, input, select { font-family:inherit; }
+  .hidden { display:none !important; }
+
+  /* Header */
+  .top { position:sticky; top:0; z-index:10; background:linear-gradient(135deg,var(--navy),var(--navy2)); color:#fff; padding:14px 16px 12px; box-shadow:0 2px 10px rgba(0,0,0,.15); }
+  .top .row1 { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .top h1 { font-size:18px; margin:0; font-weight:700; letter-spacing:.2px; }
+  .top .sess { font-size:12px; opacity:.8; margin-top:2px; }
+  .gem { font-size:11px; padding:4px 9px; border-radius:20px; background:rgba(255,255,255,.14); white-space:nowrap; display:flex; align-items:center; gap:5px; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--grey); display:inline-block; }
+  .dot.ok { background:#4ade80; } .dot.busy { background:#fbbf24; } .dot.err { background:#f87171; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:12px; }
+  .stat { background:rgba(255,255,255,.12); border-radius:12px; padding:8px 10px; }
+  .stat b { display:block; font-size:20px; line-height:1.1; }
+  .stat span { font-size:11px; opacity:.8; }
+
+  main { padding:12px; max-width:640px; margin:0 auto; }
+  .card { background:var(--card); border-radius:var(--r); padding:14px; margin-bottom:12px; box-shadow:0 1px 2px rgba(15,23,42,.06), 0 4px 14px rgba(15,23,42,.04); }
+  .card h2 { font-size:15px; margin:0 0 10px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .muted { color:var(--muted); font-size:12.5px; }
+  label { font-size:12.5px; color:var(--muted); display:block; margin:10px 0 5px; }
+  input, select { width:100%; padding:12px; border:1.5px solid var(--line); border-radius:12px; font-size:16px; background:#fff; color:var(--ink); outline:none; }
+  input:focus { border-color:var(--blue); }
+
+  button { border:0; border-radius:12px; padding:12px 14px; font-size:15px; font-weight:600; cursor:pointer; background:var(--blue); color:#fff; display:inline-flex; align-items:center; justify-content:center; gap:8px; }
+  button:active { transform:scale(.98); }
+  button:disabled { opacity:.5; }
+  button.sec { background:#eef2ff; color:var(--navy2); }
+  button.ghost { background:transparent; color:var(--blue); padding:6px 8px; font-size:13px; white-space:nowrap; flex:0 0 auto; }
+  button.green { background:var(--green); } button.amber { background:var(--amber); color:#1f1300; } button.red { background:var(--red); }
+  svg.i { width:20px; height:20px; flex:0 0 auto; }
+
+  .bigscan { width:100%; padding:22px 14px; font-size:19px; border-radius:18px; background:linear-gradient(135deg,var(--blue),#1d4ed8); box-shadow:0 8px 20px rgba(37,99,235,.35); }
+  .bigscan svg.i { width:28px; height:28px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
+  .manual { display:flex; gap:8px; margin-top:6px; }
+  .manual button { flex:0 0 72px; }
+  #reader { width:100%; border-radius:14px; overflow:hidden; background:#000; margin-top:10px; }
+
+  /* Kết quả */
+  .result { border-left:6px solid var(--green); }
+  .result.warn { border-left-color:var(--amber); } .result.err { border-left-color:var(--red); }
+  .rname { font-size:19px; font-weight:700; margin:2px 0 4px; }
+  .rinfo { font-size:13.5px; color:#334155; }
+  .qty { display:flex; align-items:center; gap:8px; margin-top:6px; }
+  .qty .step { width:52px; height:52px; flex:0 0 52px; font-size:24px; padding:0; background:#eef2ff; color:var(--navy2); }
+  .qty input { text-align:center; font-size:22px; font-weight:700; height:52px; }
+  .qty .save { height:52px; flex:0 0 auto; padding:0 16px; background:var(--green); }
+  .btns { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .btns button { flex:1 1 140px; }
+
+  /* Danh sách */
+  ul.list { list-style:none; margin:0; padding:0; }
+  ul.list li { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); }
+  ul.list li:last-child { border-bottom:0; }
+  .li-main { flex:1; min-width:0; }
+  .li-main .t { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .li-main .s { font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .qbadge { min-width:38px; text-align:center; font-weight:700; background:#eef2ff; color:var(--navy2); border-radius:10px; padding:6px 8px; }
+  .mini { padding:7px 10px; font-size:12.5px; border-radius:10px; }
+
+  /* Dashboard */
+  .kpis { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .kpi { background:var(--card); border-radius:14px; padding:12px; box-shadow:0 1px 2px rgba(15,23,42,.06); }
+  .kpi .v { font-size:22px; font-weight:800; color:var(--navy); line-height:1.15; }
+  .kpi .l { font-size:12px; color:var(--muted); margin-top:2px; }
+  .kpi.wide { grid-column:1 / -1; }
+  .kpi.alert .v { color:var(--red); }
+  .pbar { height:10px; background:#e2e8f0; border-radius:10px; overflow:hidden; margin-top:8px; }
+  .pbar i { display:block; height:100%; background:linear-gradient(90deg,var(--blue),var(--green)); border-radius:10px; }
+  .donutwrap { display:flex; align-items:center; gap:16px; }
+  .legend { flex:1; font-size:13px; }
+  .legend div { display:flex; align-items:center; gap:8px; padding:3px 0; }
+  .legend b { margin-left:auto; }
+  .sw { width:10px; height:10px; border-radius:3px; display:inline-block; }
+  .hbar { margin:8px 0; }
+  .hbar .hl { display:flex; justify-content:space-between; font-size:12.5px; gap:8px; }
+  .hbar .hl span:first-child { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .track { position:relative; height:12px; background:#f1f5f9; border-radius:8px; margin-top:4px; overflow:hidden; }
+  .track .ton { position:absolute; left:0; top:0; bottom:0; background:#cbd5e1; border-radius:8px; }
+  .track .cnt { position:absolute; left:0; top:3px; bottom:3px; background:var(--blue); border-radius:8px; }
+  .cols { display:flex; align-items:flex-end; gap:6px; height:120px; padding-top:8px; }
+  .col { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; height:100%; font-size:11px; color:var(--muted); }
+  .col i { display:block; width:100%; max-width:34px; background:var(--blue); border-radius:6px 6px 2px 2px; min-height:2px; }
+  .col b { color:var(--ink); font-size:11px; }
+  .chips { display:flex; gap:6px; overflow-x:auto; padding-bottom:4px; margin-bottom:8px; scrollbar-width:none; }
+  .chip { flex:0 0 auto; padding:7px 12px; border-radius:20px; background:#f1f5f9; color:#334155; font-size:13px; font-weight:600; }
+  .chip.on { background:var(--navy); color:#fff; }
+  .st { font-size:11.5px; font-weight:700; padding:3px 8px; border-radius:8px; white-space:nowrap; }
+  .st-Khớp { background:#dcfce7; color:#166534; } .st-Thiếu { background:#fee2e2; color:#991b1b; }
+  .st-Thừa { background:#fef3c7; color:#92400e; } .st-Chưa { background:#f1f5f9; color:#475569; }
+  .gemtext { white-space:pre-wrap; font-size:14px; background:#f8fafc; border-radius:12px; padding:12px; margin-top:8px; }
+  .seg { display:flex; background:#f1f5f9; border-radius:12px; padding:4px; gap:4px; }
+  .seg button { flex:1; background:transparent; color:#334155; font-weight:600; padding:10px; border-radius:9px; }
+  .seg button.on { background:#fff; color:var(--navy); box-shadow:0 1px 3px rgba(0,0,0,.12); }
+  .pending { background:#fff7ed; color:#9a3412; padding:10px; border-radius:12px; font-size:13px; margin-top:10px; }
+
+  /* Thanh điều hướng dưới */
+  nav.bottom { position:fixed; left:0; right:0; bottom:0; z-index:20; background:#fff; border-top:1px solid var(--line); display:flex; padding:6px 8px calc(6px + env(safe-area-inset-bottom)); box-shadow:0 -4px 16px rgba(15,23,42,.06); }
+  nav.bottom button { flex:1; flex-direction:column; gap:2px; background:transparent; color:var(--grey); font-size:11.5px; padding:6px 0; border-radius:12px; }
+  nav.bottom button.on { color:var(--blue); background:#eff6ff; }
+  nav.bottom svg.i { width:24px; height:24px; }
+
+  .toast { position:fixed; left:50%; bottom:calc(88px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:rgba(15,23,42,.92); color:#fff; padding:10px 16px; border-radius:22px; font-size:14px; z-index:30; max-width:90%; text-align:center; }
+  .spin { display:inline-block; width:16px; height:16px; border:2.5px solid var(--blue); border-right-color:transparent; border-radius:50%; animation:sp .7s linear infinite; vertical-align:-3px; }
+  @keyframes sp { to { transform:rotate(360deg); } }
+  .lock { border:2px solid var(--blue); }
+  .flash { animation:fl .5s ease-out; }
+  @keyframes fl { from { box-shadow:0 0 0 4px rgba(22,163,74,.7); } to { box-shadow:0 0 0 0 rgba(22,163,74,0); } }
+  .empty { text-align:center; color:var(--muted); padding:16px 0; font-size:13.5px; }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-cam" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M10 8v8M13 8v8M17 8v8"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 7h12v10H3zM15 10l6-3v10l-6-3"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
+</svg>
+
+<header class="top">
+  <div class="row1">
+    <div>
+      <h1>Kiểm kê tồn kho</h1>
+      <div class="sess" id="cSession">Phiên: ...</div>
+    </div>
+    <div class="gem" id="cGem"><span class="dot" id="gemDot"></span><span id="gemTxt">Gemini</span></div>
+  </div>
+  <div class="stats">
+    <div class="stat"><b id="cScans">0</b><span>lượt quét</span></div>
+    <div class="stat"><b id="cQty">0</b><span>sản phẩm</span></div>
+    <div class="stat"><b id="cCodes">0</b><span>mã hàng</span></div>
+  </div>
+</header>
+
+<main>
+  <!-- ============ TAB QUÉT ============ -->
+  <section id="tab-scan">
+    <div class="card lock hidden" id="lockCard">
+      <h2>Nhập mật khẩu app</h2>
+      <p class="muted" style="margin-top:0">Mật khẩu do chủ file đặt ở tab Cấu hình, ô B6. Chỉ cần nhập một lần trên máy này.</p>
+      <div class="manual">
+        <input id="lockPin" type="password" inputmode="numeric" autocomplete="off" placeholder="Mật khẩu">
+        <button id="lockBtn" type="button">Mở</button>
+      </div>
+    </div>
+    <div class="card" id="scanCard">
+      <button id="btnPhoto" class="bigscan" type="button"><svg class="i"><use id="bigIcon" href="#i-cam"/></svg><span id="bigLbl">Chụp mã vạch</span></button>
+      <div class="grid2">
+        <button id="btnCam" class="sec" type="button"><svg class="i"><use id="secIcon" href="#i-video"/></svg><span id="camLbl">Camera trực tiếp</span></button>
+        <button id="btnGemini" class="sec" type="button"><svg class="i"><use href="#i-spark"/></svg>Gemini đọc tem</button>
+      </div>
+      <div id="reader" class="hidden"></div>
+      <label>Nhập mã hoặc dùng máy quét cầm tay</label>
+      <div class="manual">
+        <input id="manual" inputmode="numeric" autocomplete="off" placeholder="Mã vạch 13 số">
+        <button id="btnManual" type="button">Ghi</button>
+      </div>
+      <div id="pendingBox" class="pending hidden"></div>
+      <input id="filePhoto" type="file" accept="image/*" capture="environment" class="hidden">
+      <input id="fileGemini" type="file" accept="image/*" capture="environment" class="hidden">
+    </div>
+
+    <div class="card hidden" id="confirmCard">
+      <h2>Xác nhận lượt quét</h2>
+      <div class="rname" id="cfName"></div>
+      <div class="rinfo" id="cfInfo"></div>
+      <div class="qty">
+        <button class="step" type="button" data-c="-1">−</button>
+        <input id="cfQty" type="number" inputmode="numeric" value="1">
+        <button class="step" type="button" data-c="1">+</button>
+      </div>
+      <div class="btns">
+        <button class="green" id="cfSave" type="button">Ghi</button>
+        <button class="sec" id="cfCancel" type="button">Bỏ qua</button>
+      </div>
+    </div>
+
+    <div class="card result hidden" id="resultCard">
+      <div class="muted" id="rTime"></div>
+      <div class="rname" id="rName"></div>
+      <div class="rinfo" id="rInfo"></div>
+      <div id="rEdit" class="hidden">
+        <label>Số lượng thực tế của lượt quét này</label>
+        <div class="qty">
+          <button class="step" type="button" data-e="-1">−</button>
+          <input id="rQty" type="number" inputmode="numeric" min="1" value="1">
+          <button class="step" type="button" data-e="1">+</button>
+          <button class="save" id="rQtySave" type="button">Lưu</button>
+        </div>
+      </div>
+      <div class="btns" id="rActions"></div>
+    </div>
+
+    <div class="card hidden" id="gemCard">
+      <h2>Gemini đọc tem nhãn <button class="ghost" id="gClose" type="button">Đóng</button></h2>
+      <div class="muted" id="gemNote"></div>
+      <label>Mã vạch</label><input id="gBarcode" inputmode="numeric">
+      <label>Mã SP</label><input id="gMaSP">
+      <label>Tên sản phẩm</label><input id="gTen">
+      <div class="grid2" style="margin-top:0">
+        <div><label>Đơn giá (VND)</label><input id="gGia" inputmode="numeric"></div>
+        <div><label>Năm SX</label><input id="gNam" inputmode="numeric"></div>
+      </div>
+      <label>Chất liệu</label><input id="gChatLieu">
+      <label>Số lượng ghi kiểm kê</label><input id="gQty" type="number" inputmode="numeric" value="1">
+      <div class="btns">
+        <button class="green" id="gSaveScan" type="button">Lưu và ghi lượt quét</button>
+        <button class="sec" id="gSaveOnly" type="button">Chỉ lưu danh mục</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Lượt quét gần đây</h2>
+      <ul class="list" id="recent"><li class="empty">Chưa có lượt quét.</li></ul>
+    </div>
+  </section>
+
+  <!-- ============ TAB DASHBOARD ============ -->
+  <section id="tab-dash" class="hidden">
+    <div class="card" style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px">
+      <div class="muted" id="dUpdated">Đang tải...</div>
+      <button class="ghost" id="btnDashRefresh" type="button"><svg class="i"><use href="#i-refresh"/></svg>Làm mới</button>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi wide">
+        <div style="display:flex;justify-content:space-between;align-items:baseline">
+          <div><div class="v" id="kProg">0%</div><div class="l">Tiến độ: <span id="kProgTxt">0/0 mã đã quét</span></div></div>
+        </div>
+        <div class="pbar"><i id="kBar" style="width:0%"></i></div>
+      </div>
+      <div class="kpi"><div class="v" id="kQty">0</div><div class="l">Sản phẩm đã đếm</div></div>
+      <div class="kpi"><div class="v" id="kValue">0</div><div class="l">Giá trị kiểm đếm</div></div>
+      <div class="kpi" id="kMisBox"><div class="v" id="kMis">0</div><div class="l">Mã lệch tồn</div></div>
+      <div class="kpi"><div class="v" id="kScans">0</div><div class="l">Lượt quét</div></div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2>Trạng thái mã hàng</h2>
+      <div class="donutwrap">
+        <div id="donut"></div>
+        <div class="legend" id="legend"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Kiểm đếm so với tồn sổ sách</h2>
+      <div class="muted"><span class="sw" style="background:var(--blue)"></span> Kiểm đếm &nbsp; <span class="sw" style="background:#cbd5e1"></span> Tồn sổ sách</div>
+      <div id="bars"></div>
+    </div>
+
+    <div class="card">
+      <h2>Theo size</h2>
+      <div class="cols" id="sizeCols"></div>
+    </div>
+
+    <div class="card">
+      <h2>Lượt quét theo giờ</h2>
+      <div class="cols" id="hourCols"></div>
+    </div>
+
+    <div class="card">
+      <h2>Chi tiết mã hàng</h2>
+      <div class="chips" id="fChips"></div>
+      <input id="fSearch" placeholder="Tìm mã vạch, mã SP, tên..." style="margin-bottom:6px">
+      <ul class="list" id="itemList"></ul>
+    </div>
+
+    <div class="card">
+      <h2>Nhận xét của Gemini</h2>
+      <button class="amber" id="btnAnalyze" type="button" style="width:100%"><svg class="i"><use href="#i-spark"/></svg>Gemini phân tích</button>
+      <div class="gemtext" id="anaOut">Chưa có nhận xét.</div>
+    </div>
+  </section>
+
+  <!-- ============ TAB CÀI ĐẶT ============ -->
+  <section id="tab-set" class="hidden">
+    <div class="card">
+      <h2>Cài đặt</h2>
+      <label>Người quét</label>
+      <input id="user" placeholder="Tên của bạn">
+      <div id="pinWrap" class="hidden"><label>Mật khẩu app</label><input id="pin" type="password" inputmode="numeric"></div>
+      <label>Chế độ ghi</label>
+      <div class="seg">
+        <button id="mAuto" class="on" type="button">Tự ghi ngay</button>
+        <button id="mConfirm" type="button">Xác nhận trước</button>
+      </div>
+      <p class="muted">Mỗi lần quét ghi 1 sản phẩm. Ngay sau khi quét có thể sửa số lượng; hoặc bấm vào dòng trong "Lượt quét gần đây" để sửa sau.</p>
+    </div>
+    <div class="card">
+      <h2>Google Sheet</h2>
+      <p class="muted" style="margin-top:0">Dữ liệu được ghi vào file kiểm kê trên Google Drive.</p>
+      <a id="sheetLink" href="#" target="_blank"><button class="sec" type="button" style="width:100%">Mở Google Sheet</button></a>
+    </div>
+  </section>
+
+  <div id="fileReader" class="hidden"></div>
+</main>
+
+<nav class="bottom">
+  <button id="nScan" class="on" type="button"><svg class="i"><use href="#i-scan"/></svg>Quét</button>
+  <button id="nDash" type="button"><svg class="i"><use href="#i-chart"/></svg>Dashboard</button>
+  <button id="nSet" type="button"><svg class="i"><use href="#i-gear"/></svg>Cài đặt</button>
+</nav>
+
+<div class="toast hidden" id="toast"></div>
+
+<script>
+  // ---------- tiện ích ----------
+  const $ = id => document.getElementById(id);
+  const QTY = 1;
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('kk_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem('kk_' + k, JSON.stringify(v)); } catch (e) {} }
+  };
+  // Chạy trong Apps Script: gọi google.script.run. Chạy ở trang ngoài (GitHub Pages): gọi API JSON.
+  const API_URL = 'https://script.google.com/macros/s/AKfycby-EJJN9La7twlU7iFpg4TsgVqmJ2z06yQco3dfrB9BC5poNuO5FI1bHuBEqLc7fdYF/exec';
+  const STANDALONE = !(window.google && google.script && google.script.run);
+  function pinVal() { return ($('pin') && $('pin').value) || store.get('pin', ''); }
+  function run(fn) {
+    const args = Array.prototype.slice.call(arguments, 1);
+    if (!STANDALONE) {
+      return new Promise((res, rej) => {
+        const r = google.script.run.withSuccessHandler(res).withFailureHandler(rej);
+        r[fn].apply(r, args);
+      });
+    }
+    return fetch(API_URL, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ fn: fn, args: args, pin: pinVal() })
+    }).then(r => r.json()).then(j => { if (!j.ok) throw new Error(j.error); return j.data; });
+  }
+  let toastTimer;
+  function toast(msg, ms) {
+    const t = $('toast'); t.textContent = msg; t.classList.remove('hidden');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), ms || 2200);
+  }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+  function num(n) { return Number(n || 0).toLocaleString('vi-VN'); }
+  function money(n) { n = Number(n) || 0; return n ? n.toLocaleString('vi-VN') + ' đ' : ''; }
+  function shortMoney(n) {
+    n = Number(n) || 0;
+    if (n >= 1e9) return (n / 1e9).toLocaleString('vi-VN', { maximumFractionDigits: 2 }) + ' tỷ';
+    if (n >= 1e6) return (n / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' tr';
+    return num(n);
+  }
+  function norm(s) { return String(s || '').replace(/\s+/g, '').trim(); }
+  function validEan(c) {
+    if (!/^\d{8}$|^\d{12,14}$/.test(c)) return true;
+    const d = c.split('').map(Number); const chk = d.pop(); let s = 0;
+    d.reverse().forEach((x, i) => s += x * (i % 2 === 0 ? 3 : 1));
+    return (10 - s % 10) % 10 === chk;
+  }
+  let audioCtx;
+  function beep(ok) {
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.frequency.value = ok ? 1200 : 300; o.connect(g); g.connect(audioCtx.destination);
+      g.gain.value = 0.15; o.start(); o.stop(audioCtx.currentTime + (ok ? 0.12 : 0.35));
+    } catch (e) {}
+    try { navigator.vibrate && navigator.vibrate(ok ? 60 : [80, 60, 80]); } catch (e) {}
+  }
+
+  // ---------- trạng thái ----------
+  let mode = store.get('mode', 'auto');
+  let pending = store.get('pending', []);
+  let lastCode = '', lastTime = 0, pendingConfirm = null, current = null;
+
+  function setStats(s) {
+    if (!s) return;
+    $('cScans').textContent = num(s.scans);
+    $('cQty').textContent = num(s.qty);
+    $('cCodes').textContent = num(s.codes);
+  }
+  function setGem(state, text, title) {
+    $('gemDot').className = 'dot' + (state ? ' ' + state : '');
+    $('gemTxt').textContent = text; $('cGem').title = title || '';
+  }
+  function liHtml(r) {
+    return '<li data-id="' + esc(r.id) + '" data-qty="' + esc(r.qty) + '" data-name="' + esc(r.ten || r.barcode) + '" data-bc="' + esc(r.barcode) + '">' +
+      '<div class="qbadge">×' + esc(r.qty) + '</div>' +
+      '<div class="li-main"><div class="t">' + esc(r.ten || r.barcode) + '</div>' +
+      '<div class="s">' + esc(r.time) + ' · ' + esc(r.barcode) + '</div></div>' +
+      '<button class="sec mini" data-act="edit" type="button">Sửa SL</button>' +
+      '<button class="sec mini" data-act="undo" type="button">Xóa</button></li>';
+  }
+  function renderRecent(list) {
+    $('recent').innerHTML = (list && list.length) ? list.map(liHtml).join('') : '<li class="empty">Chưa có lượt quét.</li>';
+  }
+  function addRecent(r) {
+    const ul = $('recent');
+    if (ul.firstElementChild && ul.firstElementChild.classList.contains('empty')) ul.innerHTML = '';
+    ul.insertAdjacentHTML('afterbegin', liHtml(r));
+    while (ul.children.length > 15) ul.removeChild(ul.lastChild);
+  }
+  function setMode(m) {
+    mode = m; store.set('mode', m);
+    $('mAuto').classList.toggle('on', m === 'auto');
+    $('mConfirm').classList.toggle('on', m === 'confirm');
+  }
+  function renderPending() {
+    const b = $('pendingBox');
+    if (!pending.length) { b.classList.add('hidden'); return; }
+    b.classList.remove('hidden');
+    b.textContent = pending.length + ' lượt quét chưa gửi được (mất mạng). App sẽ tự gửi lại.';
+  }
+
+  // ---------- tab ----------
+  let dashLoaded = 0;
+  function showTab(t) {
+    ['scan', 'dash', 'set'].forEach(x => $('tab-' + x).classList.toggle('hidden', x !== t));
+    $('nScan').classList.toggle('on', t === 'scan');
+    $('nDash').classList.toggle('on', t === 'dash');
+    $('nSet').classList.toggle('on', t === 'set');
+    window.scrollTo(0, 0);
+    if (t === 'dash' && Date.now() - dashLoaded > 5000) loadDash();
+    if (t !== 'scan') stopCam();
+  }
+
+  // ---------- khởi tạo ----------
+  function init() {
+    $('user').value = store.get('user', '');
+    setMode(mode);
+    renderPending();
+    setGem('', 'Gemini...', '');
+    if (STANDALONE) {
+      $('pinWrap').classList.remove('hidden'); $('pin').value = store.get('pin', '');
+      if (!$('pin').value) { $('lockCard').classList.remove('hidden'); $('scanCard').classList.add('hidden'); setGem('', 'Gemini', ''); return; }
+    }
+    run('getInit', pinVal()).then(d => {
+      $('cSession').textContent = 'Phiên ' + d.session;
+      const locked = d.locked;
+      $('lockCard').classList.toggle('hidden', !locked);
+      $('scanCard').classList.toggle('hidden', !!locked);
+      if (locked) { setGem('', 'Gemini', ''); if (pinVal()) toast('Sai mật khẩu app', 3000); return; }
+      if (!$('user').value && d.user) $('user').value = d.user;
+      if (d.pinRequired) { $('pinWrap').classList.remove('hidden'); $('pin').value = store.get('pin', ''); }
+      if (d.sheetUrl) $('sheetLink').href = d.sheetUrl;
+      setStats(d.stats);
+      renderRecent(d.recent);
+      flushPending();
+      if (!d.geminiReady) { setGem('err', 'Chưa có khóa', 'Chưa cài khóa API Gemini'); return; }
+      run('kiemTraGemini').then(g => {
+        if (g.ok) setGem('ok', 'Gemini OK', g.message);
+        else if (g.busy) setGem('busy', 'Gemini bận', g.message);
+        else setGem('err', 'Gemini lỗi', g.message);
+      }).catch(() => setGem('err', 'Gemini lỗi', ''));
+    }).catch(e => {
+      if (/mật khẩu/i.test(e.message)) { $('lockCard').classList.remove('hidden'); $('scanCard').classList.add('hidden'); }
+      toast('Lỗi: ' + e.message, 5000);
+    });
+  }
+
+  // ---------- xử lý mã ----------
+  function onDecoded(text, method) {
+    const code = norm(text);
+    if (!code || !validEan(code)) return;
+    const now = Date.now();
+    if (code === lastCode && now - lastTime < 2500) return;
+    lastCode = code; lastTime = now;
+    if (pendingConfirm) return;
+    if (mode === 'auto') save(code, QTY, method);
+    else showConfirm(code, method);
+  }
+
+  function showConfirm(code, method) {
+    pendingConfirm = { code: code, method: method };
+    $('cfName').textContent = 'Đang tra cứu ' + code + '...';
+    $('cfInfo').textContent = '';
+    $('cfQty').value = QTY;
+    $('confirmCard').classList.remove('hidden');
+    $('confirmCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    run('lookupBarcode', code, pinVal()).then(r => {
+      beep(!!r.product);
+      if (r.product) {
+        $('cfName').textContent = r.product.ten || r.product.maSP || code;
+        $('cfInfo').textContent = code + ' · ' + (r.product.maSP || '') + ' · ' + money(r.product.gia) + ' · đã đếm ' + r.counted;
+      } else {
+        $('cfName').textContent = 'Mã chưa có trong danh mục';
+        $('cfInfo').textContent = code + ' · ghi vào sẽ tạo mã mới';
+      }
+    }).catch(e => { $('cfInfo').textContent = 'Không tra cứu được: ' + e.message; });
+  }
+
+  function payload(code, qty, method) {
+    return { barcode: code, qty: qty, user: $('user').value.trim(), method: method, note: '', pin: $('pin').value };
+  }
+  function nowTime() { return new Date().toLocaleTimeString('vi-VN'); }
+
+  function save(code, qty, method) {
+    const p = payload(code, qty, method);
+    showResult({ pendingName: 'Đang ghi ' + code + '...' });
+    return run('recordScan', p).then(r => {
+      beep(!!(r.product && r.product.maSP) || !r.isNew);
+      showResult(r);
+      $('resultCard').classList.remove('flash'); void $('resultCard').offsetWidth; $('resultCard').classList.add('flash');
+      setStats(r.stats);
+      addRecent({ time: nowTime(), barcode: r.barcode, ten: r.product.ten, qty: r.qty, id: r.id });
+      dashLoaded = 0;
+      return r;
+    }).catch(e => {
+      const msg = String(e && e.message || e);
+      if (/mật khẩu|không hợp lệ|trống/i.test(msg)) { beep(false); showResult({ error: msg }); return; }
+      pending.push(p); store.set('pending', pending); renderPending();
+      showResult({ error: 'Chưa gửi được, đã lưu tạm trên máy: ' + code });
+    });
+  }
+
+  function flushPending() {
+    if (!pending.length) return;
+    const p = pending[0];
+    run('recordScan', p).then(r => {
+      pending.shift(); store.set('pending', pending); renderPending();
+      setStats(r.stats);
+      addRecent({ time: nowTime(), barcode: r.barcode, ten: r.product.ten, qty: r.qty, id: r.id });
+      flushPending();
+    }).catch(() => {});
+  }
+  setInterval(flushPending, 15000);
+
+  function showResult(r) {
+    const c = $('resultCard');
+    c.classList.remove('hidden', 'warn', 'err');
+    $('rActions').innerHTML = '';
+    $('rEdit').classList.add('hidden'); current = null;
+    if (r.pendingName) { $('rTime').textContent = ''; $('rName').innerHTML = '<span class="spin"></span> ' + esc(r.pendingName); $('rInfo').textContent = ''; c.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); return; }
+    if (r.error) { c.classList.add('err'); $('rTime').textContent = ''; $('rName').textContent = 'Chưa được'; $('rInfo').textContent = r.error; return; }
+    const p = r.product || {};
+    const unknown = r.isNew || !p.maSP;
+    if (unknown) c.classList.add('warn');
+    $('rTime').textContent = nowTime() + ' · đã ghi';
+    $('rName').textContent = p.ten || r.barcode;
+    $('rInfo').innerHTML = esc(r.barcode) + (p.maSP ? ' · ' + esc(p.maSP) : '') + (p.gia ? ' · ' + money(p.gia) : '') +
+      '<br>Tổng đã đếm mã này: <b>' + esc(r.counted) + '</b>' +
+      (unknown ? '<br>Mã chưa có tên trong danh mục, chụp tem để Gemini bổ sung.' : '');
+    current = { id: r.id, qty: r.qty, barcode: r.barcode, name: p.ten || r.barcode };
+    $('rQty').value = r.qty; $('rEdit').classList.remove('hidden');
+    if (unknown) {
+      const b = document.createElement('button'); b.className = 'amber'; b.textContent = 'Gemini đọc tem mã này';
+      b.onclick = () => { geminiTarget = r.barcode; $('fileGemini').click(); };
+      $('rActions').appendChild(b);
+    }
+    c.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  // ---------- camera trực tiếp ----------
+  const FORMATS = (window.Html5QrcodeSupportedFormats) ? [
+    Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8,
+    Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.UPC_E,
+    Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.CODE_39,
+    Html5QrcodeSupportedFormats.QR_CODE ] : undefined;
+  const QCFG = { formatsToSupport: FORMATS, experimentalFeatures: { useBarCodeDetectorIfSupported: true }, verbose: false };
+  let cam = null, camOn = false;
+
+  function startCam() {
+    if (!window.Html5Qrcode) { toast('Không tải được thư viện quét. Kiểm tra mạng.', 4000); return; }
+    $('reader').classList.remove('hidden');
+    cam = cam || new Html5Qrcode('reader', QCFG);
+    $('btnCam').disabled = true;
+    cam.start({ facingMode: 'environment' }, {
+      fps: 12,
+      qrbox: (w, h) => ({ width: Math.floor(w * 0.9), height: Math.floor(Math.min(h * 0.55, w * 0.5)) }),
+      aspectRatio: 1.333
+    }, t => onDecoded(t, 'Camera'), () => {})
+    .then(() => { camOn = true; $('btnCam').disabled = false; camLabel(); })
+    .catch(e => {
+      $('btnCam').disabled = false; $('reader').classList.add('hidden');
+      const name = (e && e.name) || String(e || '');
+      let why = 'Trình duyệt không cho mở camera trực tiếp trong trang này';
+      if (/NotFound|Overconstrained/i.test(name)) why = 'Không tìm thấy camera sau';
+      else if (/NotReadable/i.test(name)) why = 'Camera đang được app khác dùng';
+      showResult({ error: why + ' (' + name.slice(0, 60) + '). Hãy dùng nút "Chụp mã vạch": mở camera của máy, chụp xong app tự đọc mã.' });
+    });
+  }
+  function camLabel() {
+    if (STANDALONE) $('bigLbl').textContent = camOn ? 'Tắt camera' : 'Bật camera quét liên tục';
+    else $('camLbl').textContent = camOn ? 'Tắt camera' : 'Camera trực tiếp';
+  }
+  function stopCam() {
+    if (!cam || !camOn) return;
+    cam.stop().then(() => { camOn = false; camLabel(); $('reader').classList.add('hidden'); }).catch(() => {});
+  }
+
+  // ---------- đọc mã từ ảnh chụp ----------
+  let fileScanner = null, lastPhoto = null, geminiTarget = '';
+  function loadImg(file) {
+    return new Promise((res, rej) => {
+      const img = new Image(); const url = URL.createObjectURL(file);
+      img.onload = () => { URL.revokeObjectURL(url); res(img); };
+      img.onerror = rej; img.src = url;
+    });
+  }
+  function toCanvas(img, maxSide, rot) {
+    const s = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const w = Math.round(img.width * s), h = Math.round(img.height * s);
+    const c = document.createElement('canvas');
+    if (rot) { c.width = h; c.height = w; } else { c.width = w; c.height = h; }
+    const g = c.getContext('2d');
+    if (rot) { g.translate(h, 0); g.rotate(Math.PI / 2); }
+    g.drawImage(img, 0, 0, w, h);
+    return c;
+  }
+  function canvasFile(c) {
+    return new Promise(res => c.toBlob(b => res(new File([b], 'scan.jpg', { type: 'image/jpeg' })), 'image/jpeg', 0.92));
+  }
+  async function decodePhoto(file) {
+    const img = await loadImg(file);
+    const tries = [[1600, false], [1000, false], [2400, false], [1600, true], [1000, true]];
+    if ('BarcodeDetector' in window) {
+      try {
+        const det = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'qr_code'] });
+        for (const [m, r] of tries) {
+          const found = await det.detect(toCanvas(img, m, r));
+          const ok = found.map(f => norm(f.rawValue)).filter(v => v && validEan(v));
+          if (ok.length) return ok[0];
+        }
+      } catch (e) { console.log(e); }
+    }
+    if (window.Html5Qrcode) {
+      fileScanner = fileScanner || new Html5Qrcode('fileReader', QCFG);
+      for (const [m, r] of tries) {
+        try {
+          const t = await fileScanner.scanFile(await canvasFile(toCanvas(img, m, r)), false);
+          if (t && validEan(norm(t))) return norm(t);
+        } catch (e) {}
+      }
+    }
+    throw new Error('not found');
+  }
+  function scanPhoto(file) {
+    lastPhoto = file;
+    showResult({ pendingName: 'Đang đọc mã trong ảnh...' });
+    decodePhoto(file)
+      .then(t => { lastCode = ''; onDecoded(t, 'Ảnh chụp'); })
+      .catch(() => {
+        beep(false);
+        showResult({ error: 'Không đọc được mã vạch trong ảnh. Chụp gần hơn, để mã vạch nằm ngang, rõ nét và đủ sáng; hoặc nhờ Gemini đọc.' });
+        const b = document.createElement('button'); b.className = 'amber'; b.textContent = 'Nhờ Gemini đọc ảnh này';
+        b.onclick = () => geminiRead(lastPhoto);
+        $('rActions').appendChild(b);
+        const b2 = document.createElement('button'); b2.className = 'sec'; b2.textContent = 'Chụp lại';
+        b2.onclick = () => $('filePhoto').click();
+        $('rActions').appendChild(b2);
+      });
+  }
+
+  // ---------- Gemini đọc tem ----------
+  function compress(file, maxSide) {
+    return loadImg(file).then(img => toCanvas(img, maxSide, false).toDataURL('image/jpeg', 0.85).split(',')[1]);
+  }
+  function geminiRead(file) {
+    if (!file) return;
+    $('gemCard').classList.remove('hidden');
+    $('gemNote').innerHTML = '<span class="spin"></span> Gemini đang đọc tem, có thể mất 10 đến 60 giây khi Gemini bận...';
+    ['gBarcode','gMaSP','gTen','gGia','gNam','gChatLieu'].forEach(id => $(id).value = '');
+    $('gQty').value = QTY;
+    $('gemCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    compress(file, 1600).then(b64 => run('geminiReadTag', b64, 'image/jpeg', pinVal())).then(g => {
+      $('gBarcode').value = g.barcode || geminiTarget || '';
+      $('gMaSP').value = g.maSP || '';
+      $('gTen').value = g.ten || '';
+      $('gGia').value = g.gia || '';
+      $('gNam').value = g.namSX || '';
+      $('gChatLieu').value = g.chatLieu || '';
+      let note = 'Kiểm tra lại các ô trước khi lưu. Độ tin cậy: ' + (g.doTinCay || '?') + '.';
+      if (g.barcode && !g.barcodeValid) note += ' Mã vạch đọc được KHÔNG hợp lệ, hãy sửa tay.';
+      if (geminiTarget && g.barcode && g.barcode !== geminiTarget) note += ' Mã Gemini đọc khác mã vừa quét (' + geminiTarget + ').';
+      if (g.existing && g.existing.maSP) note += ' Mã này đã có trong danh mục: ' + g.existing.ten + '.';
+      $('gemNote').textContent = note;
+      beep(true);
+    }).catch(e => { $('gemNote').textContent = 'Gemini lỗi: ' + e.message; beep(false); });
+  }
+  function gProduct() {
+    return { barcode: norm($('gBarcode').value), maSP: $('gMaSP').value.trim(), ten: $('gTen').value.trim(),
+             gia: $('gGia').value, namSX: $('gNam').value.trim(), chatLieu: $('gChatLieu').value.trim(),
+             ghiChu: 'Gemini đọc tem ' + new Date().toLocaleDateString('vi-VN') };
+  }
+  function gSave(alsoScan) {
+    const p = gProduct();
+    if (!p.barcode) { toast('Thiếu mã vạch'); return; }
+    if (!validEan(p.barcode) && !confirm('Mã vạch sai số kiểm tra. Vẫn lưu?')) return;
+    $('gSaveScan').disabled = $('gSaveOnly').disabled = true;
+    run('saveProduct', p, $('pin').value).then(() => {
+      toast('Đã lưu vào Danh mục');
+      if (alsoScan) return save(p.barcode, Number($('gQty').value) || 1, 'Gemini');
+    }).then(() => { $('gemCard').classList.add('hidden'); geminiTarget = ''; })
+      .catch(e => toast('Lỗi: ' + e.message, 4000))
+      .finally(() => { $('gSaveScan').disabled = $('gSaveOnly').disabled = false; });
+  }
+
+  // ---------- sửa số lượng ----------
+  function openEdit(it) {
+    const c = $('resultCard');
+    c.classList.remove('hidden', 'warn', 'err');
+    $('rActions').innerHTML = '';
+    $('rTime').textContent = 'Sửa số lượng';
+    $('rName').textContent = it.name;
+    $('rInfo').textContent = it.barcode + ' · hiện ghi ' + it.qty;
+    current = it; $('rQty').value = it.qty;
+    $('rEdit').classList.remove('hidden');
+    c.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setTimeout(() => { $('rQty').focus(); $('rQty').select(); }, 300);
+  }
+  function saveQty() {
+    if (!current) return;
+    const q = Math.floor(Number($('rQty').value));
+    if (!(q >= 1)) { toast('Số lượng phải từ 1 trở lên'); return; }
+    if (q === Number(current.qty)) { toast('Số lượng không đổi'); return; }
+    $('rQtySave').disabled = true;
+    const it = current;
+    run('updateScanQty', it.id, q, $('pin').value).then(r => {
+      it.qty = r.qty;
+      $('rInfo').innerHTML = esc(it.barcode) + ' · ghi ' + r.qty + '<br>Tổng đã đếm mã này: <b>' + esc(r.counted) + '</b>';
+      $('rTime').textContent = nowTime() + ' · đã sửa số lượng';
+      setStats(r.stats);
+      const li = $('recent').querySelector('li[data-id="' + it.id + '"]');
+      if (li) { li.dataset.qty = r.qty; li.querySelector('.qbadge').textContent = '×' + r.qty; }
+      dashLoaded = 0;
+      beep(true); toast('Đã sửa thành ' + r.qty);
+    }).catch(e => toast('Lỗi: ' + e.message, 4000))
+      .finally(() => { $('rQtySave').disabled = false; });
+  }
+
+  // ---------- Dashboard ----------
+  const ST_COLORS = { 'Khớp': '#16a34a', 'Thiếu': '#dc2626', 'Thừa': '#f59e0b', 'Chưa có tồn': '#2563eb', 'Chưa quét': '#cbd5e1' };
+  let dash = null, filter = 'Tất cả';
+
+  function loadDash() {
+    $('dUpdated').innerHTML = '<span class="spin"></span> Đang tải...';
+    run('getDashboard', pinVal()).then(d => { dash = d; dashLoaded = Date.now(); renderDash(); })
+      .catch(e => { $('dUpdated').textContent = 'Lỗi: ' + e.message; });
+  }
+  function donut(parts) {
+    const total = parts.reduce((s, p) => s + p.v, 0) || 1;
+    const R = 42, C = 2 * Math.PI * R;
+    let off = 0, segs = '';
+    parts.forEach(p => {
+      if (!p.v) return;
+      const len = C * p.v / total;
+      segs += '<circle r="' + R + '" cx="60" cy="60" fill="none" stroke="' + p.c + '" stroke-width="16" stroke-dasharray="' + len + ' ' + (C - len) + '" stroke-dashoffset="' + (-off) + '" transform="rotate(-90 60 60)"/>';
+      off += len;
+    });
+    return '<svg width="120" height="120" viewBox="0 0 120 120"><circle r="' + R + '" cx="60" cy="60" fill="none" stroke="#f1f5f9" stroke-width="16"/>' + segs +
+      '<text x="60" y="58" text-anchor="middle" font-size="20" font-weight="800" fill="#16294d">' + total + '</text>' +
+      '<text x="60" y="75" text-anchor="middle" font-size="10" fill="#64748b">mã hàng</text></svg>';
+  }
+  function cols(el, data) {
+    if (!data.length) { el.innerHTML = '<div class="empty" style="width:100%">Chưa có dữ liệu</div>'; return; }
+    const max = Math.max.apply(null, data.map(x => x.v)) || 1;
+    el.innerHTML = data.map(x => '<div class="col"><b>' + num(x.v) + '</b><i style="height:' + Math.max(2, Math.round(x.v / max * 85)) + '%"></i><span>' + esc(x.k) + '</span></div>').join('');
+  }
+  function renderDash() {
+    const d = dash, k = d.kpi;
+    $('dUpdated').textContent = 'Phiên ' + d.session + ' · cập nhật ' + d.updated;
+    $('kProg').textContent = Math.round(k.progress * 100) + '%';
+    $('kProgTxt').textContent = k.scanned + '/' + k.items + ' mã đã quét';
+    $('kBar').style.width = Math.round(k.progress * 100) + '%';
+    $('kQty').textContent = num(k.qty);
+    $('kValue').textContent = shortMoney(k.value);
+    $('kMis').textContent = num(k.mismatch);
+    $('kMisBox').classList.toggle('alert', k.mismatch > 0);
+    $('kScans').textContent = num(k.scans);
+
+    const order = ['Khớp', 'Thiếu', 'Thừa', 'Chưa có tồn', 'Chưa quét'];
+    const parts = order.map(s => ({ k: s, v: d.byStatus[s] || 0, c: ST_COLORS[s] }));
+    $('donut').innerHTML = donut(parts);
+    $('legend').innerHTML = parts.map(p => '<div><span class="sw" style="background:' + p.c + '"></span>' + p.k + '<b>' + p.v + '</b></div>').join('');
+
+    const top = d.items.filter(it => it.counted > 0 || it.ton).sort((a, b) => Math.max(b.counted, b.ton || 0) - Math.max(a.counted, a.ton || 0)).slice(0, 12);
+    const max = Math.max.apply(null, top.map(it => Math.max(it.counted, it.ton || 0)).concat([1]));
+    $('bars').innerHTML = top.length ? top.map(it =>
+      '<div class="hbar"><div class="hl"><span>' + esc(it.maSP || it.ten || it.barcode) + '</span><span><b>' + it.counted + '</b>' + (it.ton != null ? ' / ' + it.ton : '') + '</span></div>' +
+      '<div class="track">' + (it.ton != null ? '<div class="ton" style="width:' + (it.ton / max * 100) + '%"></div>' : '') +
+      '<div class="cnt" style="width:' + (it.counted / max * 100) + '%"></div></div></div>').join('')
+      : '<div class="empty">Chưa có lượt quét nào trong phiên này.</div>';
+
+    cols($('sizeCols'), d.bySize);
+    cols($('hourCols'), d.byHour);
+
+    const fs = ['Tất cả'].concat(order);
+    $('fChips').innerHTML = fs.map(f => {
+      const n = f === 'Tất cả' ? d.items.length : (d.byStatus[f] || 0);
+      return '<button class="chip' + (f === filter ? ' on' : '') + '" data-f="' + f + '" type="button">' + f + ' ' + n + '</button>';
+    }).join('');
+    renderItems();
+    if (d.gemini) $('anaOut').textContent = d.gemini;
+  }
+  function renderItems() {
+    if (!dash) return;
+    const q = norm($('fSearch').value).toLowerCase();
+    const list = dash.items.filter(it => (filter === 'Tất cả' || it.status === filter) &&
+      (!q || (it.barcode + it.maSP + it.ten).toLowerCase().replace(/\s+/g, '').indexOf(q) >= 0));
+    $('itemList').innerHTML = list.length ? list.map(it => {
+      const cls = it.status === 'Chưa quét' || it.status === 'Chưa có tồn' ? 'st-Chưa' : 'st-' + it.status;
+      return '<li><div class="qbadge">' + it.counted + '</div><div class="li-main"><div class="t">' + esc(it.ten || it.barcode) + '</div>' +
+        '<div class="s">' + esc(it.maSP || it.barcode) + (it.ton != null ? ' · tồn ' + it.ton : '') + (it.diff ? ' · lệch ' + (it.diff > 0 ? '+' : '') + it.diff : '') + '</div></div>' +
+        '<span class="st ' + cls + '">' + esc(it.status) + '</span></li>';
+    }).join('') : '<li class="empty">Không có mã nào.</li>';
+  }
+
+  // ---------- sự kiện ----------
+  $('nScan').onclick = () => showTab('scan');
+  $('nDash').onclick = () => showTab('dash');
+  $('nSet').onclick = () => showTab('set');
+  $('mAuto').onclick = () => setMode('auto');
+  $('mConfirm').onclick = () => setMode('confirm');
+  $('user').onchange = e => store.set('user', e.target.value.trim());
+  $('pin').onchange = e => store.set('pin', e.target.value);
+  $('btnPhoto').onclick = () => STANDALONE ? (camOn ? stopCam() : startCam()) : $('filePhoto').click();
+  $('btnCam').onclick = () => STANDALONE ? $('filePhoto').click() : (camOn ? stopCam() : startCam());
+  if (STANDALONE) {
+    $('bigIcon').setAttribute('href', '#i-video'); $('secIcon').setAttribute('href', '#i-cam');
+    $('camLbl').textContent = 'Chụp ảnh'; camLabel();
+  }
+  function unlock() {
+    const v = $('lockPin').value.trim(); if (!v) return;
+    store.set('pin', v); $('pin').value = v; $('lockPin').value = ''; init();
+  }
+  $('lockBtn').onclick = unlock;
+  $('lockPin').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); unlock(); } });
+  $('btnGemini').onclick = () => { geminiTarget = ''; $('fileGemini').click(); };
+  $('filePhoto').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) scanPhoto(f); };
+  $('fileGemini').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) geminiRead(f); };
+
+  function submitManual() {
+    const v = norm($('manual').value); $('manual').value = '';
+    if (!v) return;
+    if (!validEan(v) && !confirm('Mã ' + v + ' sai số kiểm tra EAN. Vẫn ghi?')) return;
+    lastCode = '';
+    if (mode === 'auto') save(v, QTY, 'Nhập tay/máy quét');
+    else showConfirm(v, 'Nhập tay/máy quét');
+  }
+  $('manual').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitManual(); } });
+  $('btnManual').onclick = submitManual;
+
+  document.querySelectorAll('#confirmCard .step').forEach(b => b.onclick = () => {
+    const i = $('cfQty'); i.value = Math.max(1, (Number(i.value) || 0) + Number(b.dataset.c));
+  });
+  $('cfSave').onclick = () => {
+    if (!pendingConfirm) return;
+    const pc = pendingConfirm; pendingConfirm = null;
+    $('confirmCard').classList.add('hidden');
+    save(pc.code, Number($('cfQty').value) || 1, pc.method);
+  };
+  $('cfCancel').onclick = () => { pendingConfirm = null; $('confirmCard').classList.add('hidden'); };
+
+  document.querySelectorAll('#rEdit .step').forEach(b => b.onclick = () => {
+    const i = $('rQty'); i.value = Math.max(1, (Number(i.value) || 0) + Number(b.dataset.e));
+  });
+  $('rQtySave').onclick = saveQty;
+  $('rQty').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveQty(); } });
+
+  $('recent').addEventListener('click', e => {
+    const li = e.target.closest('li[data-id]');
+    if (!li) return;
+    const act = e.target.closest('button') ? e.target.closest('button').dataset.act : 'edit';
+    if (act === 'edit') {
+      openEdit({ id: li.dataset.id, qty: Number(li.dataset.qty) || 1, name: li.dataset.name, barcode: li.dataset.bc });
+      return;
+    }
+    if (act === 'undo') {
+      if (!confirm('Xóa lượt quét này khỏi Sheet?')) return;
+      run('undoScan', li.dataset.id, $('pin').value).then(r => {
+        if (r && r.ok) { toast('Đã xóa lượt quét'); setStats(r.stats); renderRecent(r.recent); dashLoaded = 0; $('resultCard').classList.add('hidden'); }
+        else toast('Không tìm thấy lượt quét');
+      }).catch(err => toast('Lỗi: ' + err.message, 4000));
+    }
+  });
+
+  $('gSaveScan').onclick = () => gSave(true);
+  $('gSaveOnly').onclick = () => gSave(false);
+  $('gClose').onclick = () => { $('gemCard').classList.add('hidden'); geminiTarget = ''; };
+
+  $('btnDashRefresh').onclick = loadDash;
+  $('fChips').addEventListener('click', e => {
+    const b = e.target.closest('[data-f]'); if (!b) return;
+    filter = b.dataset.f;
+    document.querySelectorAll('#fChips .chip').forEach(x => x.classList.toggle('on', x.dataset.f === filter));
+    renderItems();
+  });
+  $('fSearch').addEventListener('input', renderItems);
+  $('btnAnalyze').onclick = () => {
+    $('btnAnalyze').disabled = true;
+    $('anaOut').innerHTML = '<span class="spin"></span> Gemini đang phân tích, có thể mất đến 1 phút khi Gemini bận...';
+    run('geminiAnalyzeWeb', pinVal()).then(t => { $('anaOut').textContent = t; })
+      .catch(e => { $('anaOut').textContent = 'Lỗi: ' + e.message; })
+      .finally(() => { $('btnAnalyze').disabled = false; });
+  };
+
+  init();
+</script>
+</body>
+</html>
