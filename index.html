@@ -512,11 +512,11 @@
 
   function save(code, qty, method) {
     const p = payload(code, qty, method);
-    showResult({ pendingName: 'Đang ghi ' + code + '...' });
+    toast('Đang ghi ' + code + '...', 1500);
     return run('recordScan', p).then(r => {
       beep(!!(r.product && r.product.maSP) || !r.isNew);
-      showResult(r);
-      $('resultCard').classList.remove('flash'); void $('resultCard').offsetWidth; $('resultCard').classList.add('flash');
+      if (r.isNew || !(r.product && r.product.maSP)) showResult(r);
+      else { $('resultCard').classList.add('hidden'); toast('Đã ghi: ' + (r.product.ten || r.barcode) + ' ×' + r.qty, 2200); }
       setStats(r.stats);
       addRecent({ time: nowTime(), barcode: r.barcode, ten: r.product.ten, qty: r.qty, id: r.id });
       dashLoaded = 0;
