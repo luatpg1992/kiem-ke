@@ -52,7 +52,14 @@
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
   .manual { display:flex; gap:8px; margin-top:6px; }
   .manual button { flex:0 0 72px; }
-  #reader { width:100%; border-radius:14px; overflow:hidden; background:#000; margin-top:10px; }
+  #reader { position:relative; width:100%; height:180px; border-radius:14px; overflow:hidden; background:#000; margin-top:10px; }
+  #reader video { width:100% !important; height:180px !important; object-fit:cover; display:block; }
+  #reader > div:not(.aim) { display:none !important; }
+  #reader .aim { position:absolute; left:8%; right:8%; top:50%; height:2px; background:rgba(239,68,68,.9); box-shadow:0 0 8px rgba(239,68,68,.9); z-index:2; }
+  #reader.paused video { opacity:.35; }
+  .cfbig { font-size:20px; font-weight:800; margin:2px 0 4px; }
+  #confirmCard { border:2px solid var(--blue); }
+  #confirmCard .btns button { flex:1 1 120px; padding:15px; font-size:17px; }
 
   /* Kết quả */
   .result { border-left:6px solid var(--green); }
@@ -167,11 +174,11 @@
     </div>
     <div class="card" id="scanCard">
       <button id="btnPhoto" class="bigscan" type="button"><svg class="i"><use id="bigIcon" href="#i-cam"/></svg><span id="bigLbl">Chụp mã vạch</span></button>
+      <div id="reader" class="hidden"></div>
       <div class="grid2">
         <button id="btnCam" class="sec" type="button"><svg class="i"><use id="secIcon" href="#i-video"/></svg><span id="camLbl">Camera trực tiếp</span></button>
         <button id="btnGemini" class="sec" type="button"><svg class="i"><use href="#i-spark"/></svg>Gemini đọc tem</button>
       </div>
-      <div id="reader" class="hidden"></div>
       <label>Nhập mã hoặc dùng máy quét cầm tay</label>
       <div class="manual">
         <input id="manual" inputmode="numeric" autocomplete="off" placeholder="Mã vạch 13 số">
@@ -183,8 +190,8 @@
     </div>
 
     <div class="card hidden" id="confirmCard">
-      <h2>Xác nhận lượt quét</h2>
-      <div class="rname" id="cfName"></div>
+      <div class="muted">Vừa quét được, kiểm tra rồi bấm Ghi</div>
+      <div class="cfbig" id="cfName"></div>
       <div class="rinfo" id="cfInfo"></div>
       <div class="qty">
         <button class="step" type="button" data-c="-1">−</button>
@@ -302,12 +309,7 @@
       <label>Người quét</label>
       <input id="user" placeholder="Tên của bạn">
       <div id="pinWrap" class="hidden"><label>Mật khẩu app</label><input id="pin" type="password" inputmode="numeric"></div>
-      <label>Chế độ ghi</label>
-      <div class="seg">
-        <button id="mAuto" class="on" type="button">Tự ghi ngay</button>
-        <button id="mConfirm" type="button">Xác nhận trước</button>
-      </div>
-      <p class="muted">Mỗi lần quét ghi 1 sản phẩm. Ngay sau khi quét có thể sửa số lượng; hoặc bấm vào dòng trong "Lượt quét gần đây" để sửa sau.</p>
+      <p class="muted">Mỗi lần quét, app dừng camera và hỏi xác nhận: số lượng mặc định 1, chỉnh lại nếu cần rồi bấm Ghi. Lượt đã ghi vẫn sửa được trong "Lượt quét gần đây".</p>
     </div>
     <div class="card">
       <h2>Google Sheet</h2>
@@ -385,7 +387,7 @@
   }
 
   // ---------- trạng thái ----------
-  let mode = store.get('mode', 'auto');
+  let mode = 'confirm'; // luôn xác nhận trước khi ghi
   let pending = store.get('pending', []);
   let lastCode = '', lastTime = 0, pendingConfirm = null, current = null;
 
@@ -416,11 +418,7 @@
     ul.insertAdjacentHTML('afterbegin', liHtml(r));
     while (ul.children.length > 15) ul.removeChild(ul.lastChild);
   }
-  function setMode(m) {
-    mode = m; store.set('mode', m);
-    $('mAuto').classList.toggle('on', m === 'auto');
-    $('mConfirm').classList.toggle('on', m === 'confirm');
-  }
+  function setMode(m) { mode = m; }
   function renderPending() {
     const b = $('pendingBox');
     if (!pending.length) { b.classList.add('hidden'); return; }
@@ -491,8 +489,10 @@
     $('cfName').textContent = 'Đang tra cứu ' + code + '...';
     $('cfInfo').textContent = '';
     $('cfQty').value = QTY;
+    $('cfSave').disabled = false;
+    pauseCam();
     $('confirmCard').classList.remove('hidden');
-    $('confirmCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    $('confirmCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     run('lookupBarcode', code, pinVal()).then(r => {
       beep(!!r.product);
       if (r.product) {
@@ -582,10 +582,12 @@
     $('btnCam').disabled = true;
     cam.start({ facingMode: 'environment' }, {
       fps: 12,
-      qrbox: (w, h) => ({ width: Math.floor(w * 0.9), height: Math.floor(Math.min(h * 0.55, w * 0.5)) }),
-      aspectRatio: 1.333
+      videoConstraints: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
     }, t => onDecoded(t, 'Camera'), () => {})
-    .then(() => { camOn = true; $('btnCam').disabled = false; camLabel(); })
+    .then(() => {
+      camOn = true; $('btnCam').disabled = false; camLabel();
+      if (!$('reader').querySelector('.aim')) $('reader').insertAdjacentHTML('beforeend', '<div class="aim"></div>');
+    })
     .catch(e => {
       $('btnCam').disabled = false; $('reader').classList.add('hidden');
       const name = (e && e.name) || String(e || '');
@@ -599,8 +601,20 @@
     if (STANDALONE) $('bigLbl').textContent = camOn ? 'Tắt camera' : 'Bật camera quét liên tục';
     else $('camLbl').textContent = camOn ? 'Tắt camera' : 'Camera trực tiếp';
   }
+  function pauseCam() {
+    if (!cam || !camOn) return;
+    try { cam.pause(true); } catch (e) {}
+    $('reader').classList.add('paused');
+  }
+  function resumeCam() {
+    lastTime = Date.now(); // không đọc lại ngay mã vừa xử lý
+    if (!cam || !camOn) return;
+    try { cam.resume(); } catch (e) {}
+    $('reader').classList.remove('paused');
+  }
   function stopCam() {
     if (!cam || !camOn) return;
+    $('reader').classList.remove('paused');
     cam.stop().then(() => { camOn = false; camLabel(); $('reader').classList.add('hidden'); }).catch(() => {});
   }
 
@@ -825,8 +839,6 @@
   $('nScan').onclick = () => showTab('scan');
   $('nDash').onclick = () => showTab('dash');
   $('nSet').onclick = () => showTab('set');
-  $('mAuto').onclick = () => setMode('auto');
-  $('mConfirm').onclick = () => setMode('confirm');
   $('user').onchange = e => store.set('user', e.target.value.trim());
   $('pin').onchange = e => store.set('pin', e.target.value);
   $('btnPhoto').onclick = () => STANDALONE ? (camOn ? stopCam() : startCam()) : $('filePhoto').click();
@@ -859,13 +871,17 @@
   document.querySelectorAll('#confirmCard .step').forEach(b => b.onclick = () => {
     const i = $('cfQty'); i.value = Math.max(1, (Number(i.value) || 0) + Number(b.dataset.c));
   });
-  $('cfSave').onclick = () => {
+  function confirmSave() {
     if (!pendingConfirm) return;
+    const q = Math.floor(Number($('cfQty').value));
+    if (!(q >= 1)) { toast('Số lượng phải từ 1 trở lên'); return; }
     const pc = pendingConfirm; pendingConfirm = null;
     $('confirmCard').classList.add('hidden');
-    save(pc.code, Number($('cfQty').value) || 1, pc.method);
-  };
-  $('cfCancel').onclick = () => { pendingConfirm = null; $('confirmCard').classList.add('hidden'); };
+    save(pc.code, q, pc.method).then(resumeCam, resumeCam);
+  }
+  $('cfSave').onclick = confirmSave;
+  $('cfQty').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); confirmSave(); } });
+  $('cfCancel').onclick = () => { pendingConfirm = null; $('confirmCard').classList.add('hidden'); resumeCam(); };
 
   document.querySelectorAll('#rEdit .step').forEach(b => b.onclick = () => {
     const i = $('rQty'); i.value = Math.max(1, (Number(i.value) || 0) + Number(b.dataset.e));
