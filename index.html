@@ -312,6 +312,20 @@
       <p class="muted">Mỗi lần quét, app dừng camera và hỏi xác nhận: số lượng mặc định 1, chỉnh lại nếu cần rồi bấm Ghi. Lượt đã ghi vẫn sửa được trong "Lượt quét gần đây".</p>
     </div>
     <div class="card">
+      <h2>Gemini API</h2>
+      <p class="muted" style="margin-top:0">Dán khóa API Gemini (tạo tại aistudio.google.com/apikey) để app gọi Gemini trực tiếp từ máy này. Để trống thì app dùng khóa cài trên Apps Script.</p>
+      <label>Khóa API</label>
+      <input id="gemKey" type="password" autocomplete="off" placeholder="AIza...">
+      <label>Model</label>
+      <input id="gemModel" list="gemModels" autocomplete="off" placeholder="gemini-2.5-flash">
+      <datalist id="gemModels"><option value="gemini-2.5-flash"><option value="gemini-2.5-flash-lite"><option value="gemini-2.5-pro"></datalist>
+      <div class="btns">
+        <button id="gemSave" type="button">Lưu và kiểm tra</button>
+        <button class="sec" id="gemClear" type="button">Xóa khóa</button>
+      </div>
+      <div class="muted" id="gemSetNote" style="margin-top:8px"></div>
+    </div>
+    <div class="card">
       <h2>Google Sheet</h2>
       <p class="muted" style="margin-top:0">Dữ liệu được ghi vào file kiểm kê trên Google Drive.</p>
       <a id="sheetLink" href="#" target="_blank"><button class="sec" type="button" style="width:100%">Mở Google Sheet</button></a>
@@ -460,6 +474,7 @@
       setStats(d.stats);
       renderRecent(d.recent);
       flushPending();
+      if (gemKey()) { gemCheck().catch(() => {}); return; }
       if (!d.geminiReady) { setGem('err', 'Chưa có khóa', 'Chưa cài khóa API Gemini'); return; }
       run('kiemTraGemini').then(g => {
         if (g.ok) setGem('ok', 'Gemini OK', g.message);
@@ -681,6 +696,99 @@
       });
   }
 
+  // ---------- Gemini API trực tiếp (khóa lưu trên máy) ----------
+  const GEM_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
+  const GEM_DEFAULT = 'gemini-2.5-flash';
+  function gemKey() { return store.get('gemKey', ''); }
+  function gemModel() { return store.get('gemModel', '') || GEM_DEFAULT; }
+  function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+  function gemUrl(suffix) { return GEM_BASE + encodeURIComponent(gemModel()) + (suffix || ''); }
+  function gemErr(res, j) {
+    const e = new Error((j && j.error && j.error.message) || ('HTTP ' + res.status));
+    e.status = res.status; return e;
+  }
+  // Gọi generateContent, tự thử lại khi Gemini bận (429/500/503).
+  async function gemCall(parts, config) {
+    const body = { contents: [{ role: 'user', parts: parts }], generationConfig: Object.assign({ temperature: 0.2 }, config || {}) };
+    let last;
+    for (let i = 0; i < 4; i++) {
+      if (i) await sleep(2000 * Math.pow(2, i - 1));
+      let res;
+      try {
+        res = await fetch(gemUrl(':generateContent'), {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': gemKey() }, body: JSON.stringify(body)
+        });
+      } catch (e) { last = new Error('Không kết nối được Gemini'); continue; }
+      const j = await res.json().catch(() => null);
+      if (!res.ok) {
+        last = gemErr(res, j);
+        if ([429, 500, 503].indexOf(res.status) < 0) throw last;
+        continue;
+      }
+      const c = j && j.candidates && j.candidates[0];
+      const text = c && c.content && c.content.parts ? c.content.parts.map(p => p.text || '').join('').trim() : '';
+      if (!text) {
+        const why = (c && c.finishReason) || (j && j.promptFeedback && j.promptFeedback.blockReason) || 'trống';
+        throw new Error('Gemini không trả lời (' + why + ')');
+      }
+      return text;
+    }
+    throw last;
+  }
+  // Kiểm tra khóa và model (không tốn lượt gọi).
+  async function gemCheck() {
+    setGem('', 'Gemini...', '');
+    const res = await fetch(gemUrl(), { headers: { 'x-goog-api-key': gemKey() } }).catch(() => null);
+    if (!res) { setGem('err', 'Gemini lỗi', 'Không kết nối được Gemini'); throw new Error('Không kết nối được Gemini'); }
+    const j = await res.json().catch(() => null);
+    if (!res.ok) {
+      const e = gemErr(res, j);
+      setGem(res.status === 429 ? 'busy' : 'err', res.status === 429 ? 'Gemini bận' : 'Gemini lỗi', e.message);
+      throw e;
+    }
+    const msg = 'API trực tiếp · ' + ((j && j.displayName) || gemModel());
+    setGem('ok', 'Gemini OK', msg);
+    return msg;
+  }
+  const TAG_SCHEMA = {
+    type: 'OBJECT',
+    properties: {
+      barcode: { type: 'STRING', description: 'Dãy số mã vạch EAN/UPC in dưới vạch, chỉ gồm chữ số' },
+      maSP: { type: 'STRING', description: 'Mã sản phẩm / mã hàng / SKU / style' },
+      ten: { type: 'STRING', description: 'Tên sản phẩm, kèm màu và size nếu có' },
+      gia: { type: 'NUMBER', description: 'Giá bán VND, chỉ số, 0 nếu không thấy' },
+      namSX: { type: 'STRING', description: 'Năm sản xuất nếu có' },
+      chatLieu: { type: 'STRING', description: 'Chất liệu / thành phần vải nếu có' },
+      doTinCay: { type: 'STRING', enum: ['cao', 'trung bình', 'thấp'] }
+    },
+    required: ['barcode', 'maSP', 'ten', 'gia', 'namSX', 'chatLieu', 'doTinCay']
+  };
+  async function gemReadTag(b64, mime) {
+    const prompt = 'Đây là ảnh tem nhãn sản phẩm trong kho. Đọc chính xác thông tin in trên tem. ' +
+      'Không đoán: trường nào không thấy rõ thì để chuỗi rỗng (giá để 0). Mã vạch chỉ ghi các chữ số, bỏ khoảng trắng.';
+    const t = await gemCall([{ inline_data: { mime_type: mime, data: b64 } }, { text: prompt }],
+      { responseMimeType: 'application/json', responseSchema: TAG_SCHEMA });
+    let g;
+    try { g = JSON.parse(t); } catch (e) { throw new Error('Gemini trả về dữ liệu không đọc được'); }
+    g.barcode = norm(g.barcode).replace(/\D/g, '');
+    g.gia = Number(g.gia) || '';
+    g.barcodeValid = !!g.barcode && validEan(g.barcode);
+    if (g.barcode) {
+      try { const r = await run('lookupBarcode', g.barcode, pinVal()); g.existing = r && r.product; } catch (e) {}
+    }
+    return g;
+  }
+  async function gemAnalyze() {
+    const d = dash && Date.now() - dashLoaded < 60000 ? dash : await run('getDashboard', pinVal());
+    const lech = d.items.filter(it => it.diff).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff)).slice(0, 30)
+      .map(it => ({ ma: it.maSP || it.barcode, ten: it.ten, dem: it.counted, ton: it.ton, lech: it.diff, tt: it.status }));
+    const data = { phien: d.session, kpi: d.kpi, theoTrangThai: d.byStatus, theoSize: d.bySize, theoGio: d.byHour, maLechNhieuNhat: lech };
+    const prompt = 'Bạn là trợ lý kiểm kê kho. Dựa trên số liệu kiểm kê dưới đây (JSON), viết nhận xét ngắn bằng tiếng Việt cho quản lý cửa hàng: ' +
+      'tiến độ, các mã lệch đáng chú ý (thiếu/thừa), rủi ro và 3 đến 5 việc nên làm tiếp. Dùng gạch đầu dòng, văn bản thuần, không dùng markdown đậm, tối đa khoảng 200 chữ.\n\n' +
+      JSON.stringify(data);
+    return gemCall([{ text: prompt }], { temperature: 0.4 });
+  }
+
   // ---------- Gemini đọc tem ----------
   function compress(file, maxSide) {
     return loadImg(file).then(img => toCanvas(img, maxSide, false).toDataURL('image/jpeg', 0.85).split(',')[1]);
@@ -692,7 +800,7 @@
     ['gBarcode','gMaSP','gTen','gGia','gNam','gChatLieu'].forEach(id => $(id).value = '');
     $('gQty').value = QTY;
     $('gemCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    compress(file, 1600).then(b64 => run('geminiReadTag', b64, 'image/jpeg', pinVal())).then(g => {
+    compress(file, 1600).then(b64 => gemKey() ? gemReadTag(b64, 'image/jpeg') : run('geminiReadTag', b64, 'image/jpeg', pinVal())).then(g => {
       $('gBarcode').value = g.barcode || geminiTarget || '';
       $('gMaSP').value = g.maSP || '';
       $('gTen').value = g.ten || '';
@@ -841,6 +949,23 @@
   $('nSet').onclick = () => showTab('set');
   $('user').onchange = e => store.set('user', e.target.value.trim());
   $('pin').onchange = e => store.set('pin', e.target.value);
+  $('gemKey').value = gemKey(); $('gemModel').value = store.get('gemModel', '');
+  $('gemSave').onclick = () => {
+    const k = $('gemKey').value.trim(), m = $('gemModel').value.trim();
+    store.set('gemModel', m);
+    if (!k) { $('gemSetNote').textContent = 'Chưa nhập khóa API.'; return; }
+    store.set('gemKey', k);
+    $('gemSave').disabled = true;
+    $('gemSetNote').innerHTML = '<span class="spin"></span> Đang kiểm tra khóa...';
+    gemCheck().then(msg => { $('gemSetNote').textContent = 'Đã kết nối: ' + msg; toast('Gemini đã kết nối'); })
+      .catch(e => { $('gemSetNote').textContent = 'Lỗi: ' + e.message; })
+      .finally(() => { $('gemSave').disabled = false; });
+  };
+  $('gemClear').onclick = () => {
+    store.set('gemKey', ''); $('gemKey').value = '';
+    $('gemSetNote').textContent = 'Đã xóa khóa trên máy này, app quay về dùng Gemini qua Apps Script.';
+    init();
+  };
   $('btnPhoto').onclick = () => STANDALONE ? (camOn ? stopCam() : startCam()) : $('filePhoto').click();
   $('btnCam').onclick = () => STANDALONE ? $('filePhoto').click() : (camOn ? stopCam() : startCam());
   if (STANDALONE) {
@@ -921,7 +1046,7 @@
   $('btnAnalyze').onclick = () => {
     $('btnAnalyze').disabled = true;
     $('anaOut').innerHTML = '<span class="spin"></span> Gemini đang phân tích, có thể mất đến 1 phút khi Gemini bận...';
-    run('geminiAnalyzeWeb', pinVal()).then(t => { $('anaOut').textContent = t; })
+    (gemKey() ? gemAnalyze() : run('geminiAnalyzeWeb', pinVal())).then(t => { $('anaOut').textContent = t; })
       .catch(e => { $('anaOut').textContent = 'Lỗi: ' + e.message; })
       .finally(() => { $('btnAnalyze').disabled = false; });
   };
