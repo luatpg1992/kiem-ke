@@ -561,7 +561,7 @@
     $('rName').textContent = p.ten || r.barcode;
     $('rInfo').innerHTML = esc(r.barcode) + (p.maSP ? ' · ' + esc(p.maSP) : '') + (p.gia ? ' · ' + money(p.gia) : '') +
       '<br>Tổng đã đếm mã này: <b>' + esc(r.counted) + '</b>' +
-      (unknown ? '<br>Mã chưa có trong danh mục.' + (camOn ? ' Gemini đang tự đọc mã SP trên tem.' : ' Chụp tem để Gemini bổ sung.') : '');
+      (unknown ? '<br>Mã chưa có trong danh mục.' + (camOn ? ' Đang tự tìm mã SP và tên...' : ' Chụp tem để Gemini bổ sung.') : '');
     current = { id: r.id, qty: r.qty, barcode: r.barcode, name: p.ten || r.barcode };
     $('rQty').value = r.qty; $('rEdit').classList.remove('hidden');
     if (unknown) {
@@ -833,12 +833,47 @@
       });
   }
 
+  // ---------- tra tên sản phẩm trên belluni.store theo mã SP ----------
+  // Web không có mã vạch 893..., chỉ có mã mẫu ở cuối tên, ví dụ "Áo Thun Polo ... - AT.CP.BE 113".
+  const WEB = 'https://belluni.store/';
+  // Mẫu không còn bán trên web: đặt tên theo loại hàng (ký hiệu đầu của mã SP)
+  const LOAI = { ABN: 'Áo Sơ Mi Nam Ngắn Tay', ANL: 'Áo Sơ Mi Nam Ngắn Tay', ABD: 'Áo Sơ Mi Nam Dài Tay', ADL: 'Áo Sơ Mi Nam Dài Tay',
+    AT: 'Áo Thun Polo Nam', AK: 'Áo Khoác Nam', ALG: 'Áo Len Gile Nam', VBZ: 'Áo Blazer Nam', VAV: 'Áo Vest Nam', VQV: 'Quần Vest Nam',
+    QS: 'Quần Short Nam', QT0: 'Quần Tây Nam', QT1: 'Quần Tây Nam', QK0: 'Quần Kaki Nam', QK1: 'Quần Kaki Nam', QJS: 'Quần Short Jeans Nam', QJD: 'Quần Dài Jeans Nam' };
+  const plain = t => String(t || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  let webList = null;
+  function webTitles() {
+    const day = new Date().toLocaleDateString('vi-VN'), old = store.get('web', null);
+    if (old && old.day === day) return Promise.resolve(old.list);
+    const xml = u => fetch(u).then(x => { if (!x.ok) throw new Error('web ' + x.status); return x.text(); }).then(t => new DOMParser().parseFromString(t, 'text/xml'));
+    const all = (d, tag) => Array.from(d.getElementsByTagName(tag)).map(e => e.textContent.trim());
+    webList = webList || xml(WEB + 'sitemap.xml')
+      .then(d => Promise.all(all(d, 'loc').filter(u => u.indexOf(WEB + 'sitemap_products') === 0).map(xml)))
+      .then(ds => {
+        const list = [].concat.apply([], ds.map(d => all(d, 'image:title')));
+        if (!list.length) throw new Error('web trống');
+        store.set('web', { day: day, list: list }); return list;
+      }).catch(e => { webList = null; if (old) return old.list; throw e; });
+    return webList;
+  }
+  // Trả về { ten, web }: web = true nếu tên lấy đúng mẫu trên belluni.store
+  function findName(maSP) {
+    const m = /^(.+?)\W*BE\W*0*(\d+)/i.exec(maSP);
+    if (!m) return Promise.resolve({ ten: '', web: false });
+    const key = plain(m[1]) + 'BE', no = m[2], loai = LOAI[m[1].split('.')[0].toUpperCase()];
+    const guess = { ten: loai ? loai + ' Belluni - ' + m[1].toUpperCase() + '.BE ' + no : '', web: false };
+    return webTitles().then(list => {
+      const hit = list.find(t => { const e = /^(.*?)\W*0*(\d+)\W*$/.exec(t); return e && e[2] === no && plain(e[1]).endsWith(key); });
+      return hit ? { ten: hit, web: true } : guess;
+    }).catch(e => { console.log(e); return guess; });
+  }
+
   // ---------- tự bổ sung mã SP cho mã lạ (chạy nền, lần lượt từng tem) ----------
   const tagQueue = []; let tagBusy = false, tagFailed = [];
   function renderTagBox() {
     const n = tagQueue.length, b = $('tagBox');
     b.classList.toggle('hidden', !n && !tagFailed.length);
-    b.textContent = (n ? 'Gemini đang đọc mã SP trên tem: còn ' + n + ' mã. Cứ quét tiếp, đừng đóng trang. ' : '') +
+    b.textContent = (n ? 'Đang tìm mã SP và tên sản phẩm: còn ' + n + ' mã. Cứ quét tiếp, đừng đóng trang. ' : '') +
       (tagFailed.length ? 'Chưa đọc được mã SP của: ' + tagFailed.join(', ') + '. Quét lại các tem này để thử lần nữa.' : '');
   }
   function queueTag(code, shot) {
@@ -855,10 +890,13 @@
       // Chỉ tự lưu khi Gemini đọc ra đúng mã vạch vừa quét và có mã SP, để không gán nhầm tem khác
       const maSP = String(g.maSP || '').trim();
       if (norm(g.barcode) !== q.code || !maSP) throw new Error('không khớp');
-      const p = { barcode: q.code, maSP: maSP, ten: String(g.ten || '').trim() || maSP, gia: g.gia || '', namSX: g.namSX || '',
-                  chatLieu: g.chatLieu || '', ghiChu: 'Gemini tự đọc tem ' + new Date().toLocaleDateString('vi-VN') };
       retry = true;
-      return run('saveProduct', p, $('pin').value).then(() => { tagQueue.shift(); showTagInfo(p); });
+      return findName(maSP).then(f => {
+        const p = { barcode: q.code, maSP: maSP, ten: f.ten || String(g.ten || '').trim() || maSP, gia: g.gia || '', namSX: g.namSX || '',
+                    chatLieu: g.chatLieu || '', ghiChu: 'Gemini tự đọc tem ' + new Date().toLocaleDateString('vi-VN') +
+                    (f.web ? ', tên từ belluni.store' : ', mẫu không thấy trên belluni.store') };
+        return run('saveProduct', p, $('pin').value).then(() => { tagQueue.shift(); showTagInfo(p); });
+      });
     }).catch(e => {
       console.log('Đọc tem ' + q.code + ': ' + e.message);
       if (retry && q.tries < 4) { wait = 15000; return; }
@@ -900,6 +938,7 @@
       if (geminiTarget && g.barcode && g.barcode !== geminiTarget) note += ' Mã Gemini đọc khác mã vừa quét (' + geminiTarget + ').';
       if (g.existing && g.existing.maSP) note += ' Mã này đã có trong danh mục: ' + g.existing.ten + '.';
       $('gemNote').textContent = note;
+      if (g.maSP) findName(g.maSP).then(f => { if (f.web || (f.ten && !$('gTen').value)) $('gTen').value = f.ten; });
       beep(true);
     }).catch(e => { $('gemNote').textContent = 'Gemini lỗi: ' + e.message; beep(false); });
   }
