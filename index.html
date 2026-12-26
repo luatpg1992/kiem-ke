@@ -6,7 +6,6 @@
 <meta name="theme-color" content="#16294d">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Quét kiểm kê</title>
-<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <style>
   :root {
     --navy:#16294d; --navy2:#22407a; --blue:#2563eb; --green:#16a34a; --red:#dc2626; --amber:#f59e0b;
@@ -52,9 +51,9 @@
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
   .manual { display:flex; gap:8px; margin-top:6px; }
   .manual button { flex:0 0 72px; }
-  #reader { position:relative; width:100%; height:180px; border-radius:14px; overflow:hidden; background:#000; margin-top:10px; }
-  #reader video { width:100% !important; height:180px !important; object-fit:cover; display:block; }
-  #reader > div:not(.aim) { display:none !important; }
+  #reader { position:relative; width:100%; height:220px; border-radius:14px; overflow:hidden; background:#000; margin-top:10px; }
+  #reader video { width:100% !important; height:220px !important; object-fit:cover; display:block; }
+  #reader .hint { position:absolute; left:0; right:0; bottom:0; padding:5px 8px; font-size:12px; text-align:center; color:#fff; background:rgba(0,0,0,.45); z-index:2; }
   #reader .aim { position:absolute; left:8%; right:8%; top:50%; height:2px; background:rgba(239,68,68,.9); box-shadow:0 0 8px rgba(239,68,68,.9); z-index:2; }
   #reader.paused video { opacity:.35; }
   .cfbig { font-size:20px; font-weight:800; margin:2px 0 4px; }
@@ -318,7 +317,6 @@
     </div>
   </section>
 
-  <div id="fileReader" class="hidden"></div>
 </main>
 
 <nav class="bottom">
@@ -566,60 +564,131 @@
     c.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
+  // ---------- bộ đọc mã vạch (ZXing-C++ 3.1.9, đặt sẵn trong thư mục lib) ----------
+  // Tem có 2 mã: mã QR chỉ là link website (giống nhau ở mọi sản phẩm), mã vạch EAN-13 mới là mã hàng.
+  // Vì vậy KHÔNG đọc QR. Nếu thêm QR vào đây, app sẽ ghi nhầm link website thành mã hàng.
+  const LIB = STANDALONE ? 'lib/' : 'https://luatpg1992.github.io/kiem-ke/lib/';
+  const ZOPT = { formats: ['EAN13', 'EAN8', 'UPCA', 'Code128', 'Code39'], tryHarder: true, tryRotate: true, maxNumberOfSymbols: 8 };
+  let readerReady = null;
+  function loadReader() {
+    readerReady = readerReady || new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = LIB + 'zxing-reader.js'; s.onload = res; s.onerror = () => rej(new Error('Không tải được bộ đọc mã'));
+      document.head.appendChild(s);
+    }).then(() => ZXingWASM.prepareZXingModule({ overrides: { locateFile: f => LIB + f }, fireImmediately: true }))
+      .catch(e => { readerReady = null; throw e; });
+    return readerReady;
+  }
+  // Làm mờ nhẹ để khử hạt nhiễu và vân túi nilon. Tự tính vì Safari không hỗ trợ ctx.filter.
+  function soften(im) {
+    const w = im.width, h = im.height, d = im.data, n = w * h;
+    let a = new Float32Array(n), b = new Float32Array(n);
+    for (let i = 0; i < n; i++) a[i] = d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114;
+    for (const step of [1, w, 1, w]) {
+      b.set(a);
+      for (let i = step; i < n - step; i++) b[i] = (a[i - step] + 2 * a[i] + a[i + step]) / 4;
+      const t = a; a = b; b = t;
+    }
+    for (let i = 0; i < n; i++) d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = a[i];
+    return im;
+  }
+  async function readCodes(canvas, soft) {
+    const im = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    const found = await ZXingWASM.readBarcodes(soft ? soften(im) : im, ZOPT);
+    return Array.from(new Set(found.map(f => norm(f.text)).filter(t => t && validEan(t))));
+  }
+  // Ảnh lóa/nhiễu đôi khi cho ra mã sai mà vẫn đúng số kiểm tra, nên chỉ nhận mã khi nhiều lần đọc cho cùng kết quả.
+  // Mã Việt Nam (893) cần 2 lần, mã khác cần 3 lần, và phải hơn mã đứng nhì ít nhất 2 lần.
+  function winner(votes) {
+    const top = Object.keys(votes).sort((x, y) => votes[y] - votes[x]);
+    if (!top.length) return '';
+    const need = /^893\d{10}$/.test(top[0]) ? 2 : 3;
+    return votes[top[0]] >= need && votes[top[0]] - (votes[top[1]] || 0) >= 2 ? top[0] : '';
+  }
+
   // ---------- camera trực tiếp ----------
-  const FORMATS = (window.Html5QrcodeSupportedFormats) ? [
-    Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8,
-    Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.UPC_E,
-    Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.CODE_39,
-    Html5QrcodeSupportedFormats.QR_CODE ] : undefined;
-  const QCFG = { formatsToSupport: FORMATS, experimentalFeatures: { useBarCodeDetectorIfSupported: true }, verbose: false };
-  let cam = null, camOn = false;
+  let stream = null, camOn = false, camPaused = false, camRun = 0, camHist = [];
 
   function startCam() {
-    if (!window.Html5Qrcode) { toast('Không tải được thư viện quét. Kiểm tra mạng.', 4000); return; }
-    $('reader').classList.remove('hidden');
-    cam = cam || new Html5Qrcode('reader', QCFG);
-    $('btnCam').disabled = true;
-    cam.start({ facingMode: 'environment' }, {
-      fps: 12,
-      videoConstraints: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
-    }, t => onDecoded(t, 'Camera'), () => {})
-    .then(() => {
-      camOn = true; $('btnCam').disabled = false; camLabel();
-      if (!$('reader').querySelector('.aim')) $('reader').insertAdjacentHTML('beforeend', '<div class="aim"></div>');
-    })
-    .catch(e => {
-      $('btnCam').disabled = false; $('reader').classList.add('hidden');
-      const name = (e && e.name) || String(e || '');
+    const my = ++camRun, box = $('reader');
+    box.classList.remove('hidden', 'paused');
+    box.innerHTML = '<video playsinline muted autoplay></video><div class="aim"></div><div class="hint">Đưa mã vạch sọc vào khung (không phải ô QR)</div>';
+    const video = box.querySelector('video');
+    $('btnCam').disabled = $('btnPhoto').disabled = true;
+    const open = navigator.mediaDevices && navigator.mediaDevices.getUserMedia
+      ? navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } })
+      : Promise.reject(new Error('Trình duyệt không hỗ trợ'));
+    Promise.all([open, loadReader()]).then(async ([s]) => {
+      if (my !== camRun) { s.getTracks().forEach(t => t.stop()); return; }
+      stream = s; video.srcObject = s;
+      s.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+      await video.play();
+      if (my !== camRun) return;
+      camOn = true; camPaused = false; camHist = []; camLabel();
+      scanLoop(video, my);
+    }).catch(e => {
+      open.then(s => s.getTracks().forEach(t => t.stop()), () => {});
+      if (my !== camRun) return;
+      stream = null; box.classList.add('hidden');
+      const name = (e && e.name !== 'Error' && e.name) || String(e && e.message || e || '');
       let why = 'Trình duyệt không cho mở camera trực tiếp trong trang này';
-      if (/NotFound|Overconstrained/i.test(name)) why = 'Không tìm thấy camera sau';
+      if (/bộ đọc/.test(name)) why = 'Kiểm tra mạng rồi thử lại';
+      else if (/NotFound|Overconstrained/i.test(name)) why = 'Không tìm thấy camera sau';
       else if (/NotReadable/i.test(name)) why = 'Camera đang được app khác dùng';
-      showResult({ error: why + ' (' + name.slice(0, 60) + '). Hãy dùng nút "Chụp mã vạch": mở camera của máy, chụp xong app tự đọc mã.' });
-    });
+      showResult({ error: why + ' (' + name.slice(0, 60) + '). Hoặc dùng nút chụp ảnh mã vạch: chụp xong app tự đọc mã.' });
+    }).finally(() => { $('btnCam').disabled = $('btnPhoto').disabled = false; });
+  }
+  // Mỗi khung hình đọc theo một kiểu khác nhau: [tỉ lệ, làm mờ, góc xoay]
+  const CAM_WAYS = [[1, true, 0], [0.6, false, 0], [0.45, true, 0], [0.85, false, 0], [0.55, true, 10], [0.55, true, -10]];
+  async function scanLoop(video, my) {
+    const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+    let turn = 0;
+    while (my === camRun) {
+      if (!camPaused && video.videoWidth && video.clientWidth) {
+        // chỉ đọc đúng phần đang thấy trong khung, tránh đọc nhầm tem bên cạnh
+        const vw = video.videoWidth, vh = video.videoHeight;
+        const k = Math.max(video.clientWidth / vw, video.clientHeight / vh);
+        const sw = video.clientWidth / k, sh = video.clientHeight / k;
+        const [zoom, soft, deg] = CAM_WAYS[turn++ % CAM_WAYS.length], s = zoom * Math.min(1, 1280 / sw);
+        c.width = Math.round(sw * s); c.height = Math.round(sh * s);
+        g.translate(c.width / 2, c.height / 2); g.rotate(deg * Math.PI / 180);
+        g.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, -c.width / 2, -c.height / 2, c.width, c.height);
+        try {
+          const codes = await readCodes(c, soft);
+          if (my !== camRun) return;
+          const now = Date.now(), votes = {};
+          codes.forEach(code => camHist.push({ code: code, t: now }));
+          camHist = camHist.filter(h => now - h.t < 2000);
+          camHist.forEach(h => votes[h.code] = (votes[h.code] || 0) + 1);
+          const w = winner(votes);
+          if (w && !camPaused) { camHist = []; onDecoded(w, 'Camera'); }
+        } catch (e) { console.log(e); }
+      }
+      await new Promise(r => setTimeout(r, 60));
+    }
   }
   function camLabel() {
     if (STANDALONE) $('bigLbl').textContent = camOn ? 'Tắt camera' : 'Bật camera quét liên tục';
     else $('camLbl').textContent = camOn ? 'Tắt camera' : 'Camera trực tiếp';
   }
   function pauseCam() {
-    if (!cam || !camOn) return;
-    try { cam.pause(true); } catch (e) {}
-    $('reader').classList.add('paused');
+    if (!camOn) return;
+    camPaused = true; $('reader').classList.add('paused');
   }
   function resumeCam() {
     lastTime = Date.now(); // không đọc lại ngay mã vừa xử lý
-    if (!cam || !camOn) return;
-    try { cam.resume(); } catch (e) {}
-    $('reader').classList.remove('paused');
+    if (!camOn) return;
+    camHist = []; camPaused = false; $('reader').classList.remove('paused');
   }
   function stopCam() {
-    if (!cam || !camOn) return;
-    $('reader').classList.remove('paused');
-    cam.stop().then(() => { camOn = false; camLabel(); $('reader').classList.add('hidden'); }).catch(() => {});
+    camRun++;
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null; camOn = camPaused = false; camLabel();
+    $('reader').classList.add('hidden'); $('reader').classList.remove('paused');
   }
 
   // ---------- đọc mã từ ảnh chụp ----------
-  let fileScanner = null, lastPhoto = null, geminiTarget = '';
+  let lastPhoto = null, geminiTarget = '';
   function loadImg(file) {
     return new Promise((res, rej) => {
       const img = new Image(); const url = URL.createObjectURL(file);
@@ -627,40 +696,45 @@
       img.onerror = rej; img.src = url;
     });
   }
-  function toCanvas(img, maxSide, rot) {
+  function toCanvas(img, maxSide, deg) {
     const s = Math.min(1, maxSide / Math.max(img.width, img.height));
-    const w = Math.round(img.width * s), h = Math.round(img.height * s);
     const c = document.createElement('canvas');
-    if (rot) { c.width = h; c.height = w; } else { c.width = w; c.height = h; }
+    c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
     const g = c.getContext('2d');
-    if (rot) { g.translate(h, 0); g.rotate(Math.PI / 2); }
-    g.drawImage(img, 0, 0, w, h);
+    if (deg) { g.translate(c.width / 2, c.height / 2); g.rotate(deg * Math.PI / 180); g.translate(-c.width / 2, -c.height / 2); }
+    g.drawImage(img, 0, 0, c.width, c.height);
     return c;
   }
-  function canvasFile(c) {
-    return new Promise(res => c.toBlob(b => res(new File([b], 'scan.jpg', { type: 'image/jpeg' })), 'image/jpeg', 0.92));
+  // Bộ đọc chỉ lấy khoảng 256 dòng quét trên mỗi ảnh, nên mã vạch nhỏ cần chia ô để được quét dày hơn.
+  async function readTiles(c, soft) {
+    const all = new Set(), t = document.createElement('canvas');
+    t.width = Math.round(c.width * 0.65); t.height = Math.round(c.height * 0.36);
+    const g = t.getContext('2d', { willReadFrequently: true });
+    for (const x of [0, 1]) for (const y of [0, 1, 2, 3]) {
+      g.clearRect(0, 0, t.width, t.height);
+      g.drawImage(c, -Math.round((c.width - t.width) * x), -Math.round((c.height - t.height) * y / 3));
+      (await readCodes(t, soft)).forEach(v => all.add(v));
+    }
+    return Array.from(all);
   }
   async function decodePhoto(file) {
     const img = await loadImg(file);
-    const tries = [[1600, false], [1000, false], [2400, false], [1600, true], [1000, true]];
-    if ('BarcodeDetector' in window) {
-      try {
-        const det = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'qr_code'] });
-        for (const [m, r] of tries) {
-          const found = await det.detect(toCanvas(img, m, r));
-          const ok = found.map(f => norm(f.rawValue)).filter(v => v && validEan(v));
-          if (ok.length) return ok[0];
-        }
-      } catch (e) { console.log(e); }
-    }
-    if (window.Html5Qrcode) {
-      fileScanner = fileScanner || new Html5Qrcode('fileReader', QCFG);
-      for (const [m, r] of tries) {
-        try {
-          const t = await fileScanner.scanFile(await canvasFile(toCanvas(img, m, r)), false);
-          if (t && validEan(norm(t))) return norm(t);
-        } catch (e) {}
-      }
+    await loadReader();
+    // [cạnh dài, làm mờ, góc xoay, chia ô]: dừng ngay khi đủ số lần đọc trùng nhau
+    const tries = [[1300, true, 0], [1000, false, 0], [1600, false, 0], [1000, true, 0], [2000, true, 0], [800, false, 0],
+      [1600, true, 0, 1], [1100, true, 0, 1], [2200, false, 0, 1], [3000, true, 0, 1], [1350, true, 0, 1],
+      [1300, false, 0, 1], [900, false, 0, 1], [1700, false, 0, 1], [3000, false, 0, 1], [3000, false, 0]];
+    for (const deg of [10, -10, 20, -20, 30, -30, 40, -40]) tries.push([1100, true, deg, 1], [1600, true, deg, 1], [2000, false, deg, 1]);
+    const votes = {}, done = {}, full = Math.max(img.width, img.height), t0 = Date.now();
+    for (const [m, soft, deg, tiles] of tries) {
+      const key = [Math.min(m, full), soft, deg, tiles].join(); // ảnh nhỏ: không tính phiếu hai lần cho cùng một lượt đọc
+      if (done[key]) continue;
+      if (Date.now() - t0 > 12000) break; // máy yếu: báo chụp lại, không bắt chờ lâu
+      done[key] = 1;
+      const c = toCanvas(img, m, deg);
+      (await (tiles ? readTiles(c, soft) : readCodes(c, soft))).forEach(t => votes[t] = (votes[t] || 0) + 1);
+      const w = winner(votes);
+      if (w) return w;
     }
     throw new Error('not found');
   }
@@ -671,7 +745,7 @@
       .then(t => { lastCode = ''; onDecoded(t, 'Ảnh chụp'); })
       .catch(() => {
         beep(false);
-        showResult({ error: 'Không đọc được mã vạch trong ảnh. Chụp gần hơn, để mã vạch nằm ngang, rõ nét và đủ sáng; hoặc nhờ Gemini đọc.' });
+        showResult({ error: 'Không đọc được mã vạch trong ảnh. Chụp gần hơn, mỗi ảnh một tem, vuốt phẳng túi nilon, tránh lóa đèn; hoặc nhờ Gemini đọc.' });
         const b = document.createElement('button'); b.className = 'amber'; b.textContent = 'Nhờ Gemini đọc ảnh này';
         b.onclick = () => geminiRead(lastPhoto);
         $('rActions').appendChild(b);
@@ -683,7 +757,7 @@
 
   // ---------- Gemini đọc tem ----------
   function compress(file, maxSide) {
-    return loadImg(file).then(img => toCanvas(img, maxSide, false).toDataURL('image/jpeg', 0.85).split(',')[1]);
+    return loadImg(file).then(img => toCanvas(img, maxSide, 0).toDataURL('image/jpeg', 0.85).split(',')[1]);
   }
   function geminiRead(file) {
     if (!file) return;
@@ -927,6 +1001,7 @@
   };
 
   init();
+  loadReader().catch(() => {}); // tải sẵn để lần quét đầu không phải chờ
 </script>
 </body>
 </html>
