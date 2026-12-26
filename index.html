@@ -188,6 +188,7 @@
       </div>
       </div>
       <div id="pendingBox" class="pending hidden"></div>
+      <div id="tagBox" class="pending hidden"></div>
       <input id="filePhoto" type="file" accept="image/*" capture="environment" class="hidden">
       <input id="fileGemini" type="file" accept="image/*" capture="environment" class="hidden">
     </div>
@@ -514,7 +515,7 @@
   }
   function nowTime() { return new Date().toLocaleTimeString('vi-VN'); }
 
-  function save(code, qty, method) {
+  function save(code, qty, method, shot) {
     const p = payload(code, qty, method);
     toast('Đang ghi ' + code + '...', 1500);
     return run('recordScan', p).then(r => {
@@ -524,6 +525,7 @@
       setStats(r.stats);
       addRecent({ time: nowTime(), barcode: r.barcode, ten: r.product.ten, qty: r.qty, id: r.id });
       dashLoaded = 0;
+      if (shot && !(r.product && r.product.maSP)) queueTag(r.barcode, shot);
       return r;
     }).catch(e => {
       const msg = String(e && e.message || e);
@@ -559,7 +561,7 @@
     $('rName').textContent = p.ten || r.barcode;
     $('rInfo').innerHTML = esc(r.barcode) + (p.maSP ? ' · ' + esc(p.maSP) : '') + (p.gia ? ' · ' + money(p.gia) : '') +
       '<br>Tổng đã đếm mã này: <b>' + esc(r.counted) + '</b>' +
-      (unknown ? '<br>Mã chưa có tên trong danh mục, chụp tem để Gemini bổ sung.' : '');
+      (unknown ? '<br>Mã chưa có trong danh mục.' + (camOn ? ' Gemini đang tự đọc mã SP trên tem.' : ' Chụp tem để Gemini bổ sung.') : '');
     current = { id: r.id, qty: r.qty, barcode: r.barcode, name: p.ten || r.barcode };
     $('rQty').value = r.qty; $('rEdit').classList.remove('hidden');
     if (unknown) {
@@ -739,8 +741,19 @@
     box.querySelector('.done').innerHTML = '✓ Đã đọc<b>' + esc(code) + '</b>Đưa tem ra khỏi khung để quét cái tiếp theo';
     box.classList.add('saved');
     setTimeout(() => box.classList.remove('saved'), 1300);
-    save(code, QTY, 'Camera');
+    save(code, QTY, 'Camera', grabTag());
   }
+  // Giữ lại khung hình lúc đọc được mã, để Gemini đọc mã SP và giá in cạnh mã vạch nếu đây là mã lạ
+  function grabTag() {
+    try {
+      const v = $('reader').querySelector('video');
+      const s = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight)), c = document.createElement('canvas');
+      c.width = Math.round(v.videoWidth * s); c.height = Math.round(v.videoHeight * s);
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.85).split(',')[1];
+    } catch (e) { return ''; }
+  }
+
   function camLabel() {
     if (STANDALONE) $('bigLbl').textContent = camOn ? 'Tắt camera' : 'Bật camera quét liên tục';
     else $('camLbl').textContent = camOn ? 'Tắt camera' : 'Camera trực tiếp';
@@ -818,6 +831,50 @@
         b2.onclick = () => $('filePhoto').click();
         $('rActions').appendChild(b2);
       });
+  }
+
+  // ---------- tự bổ sung mã SP cho mã lạ (chạy nền, lần lượt từng tem) ----------
+  const tagQueue = []; let tagBusy = false, tagFailed = [];
+  function renderTagBox() {
+    const n = tagQueue.length, b = $('tagBox');
+    b.classList.toggle('hidden', !n && !tagFailed.length);
+    b.textContent = (n ? 'Gemini đang đọc mã SP trên tem: còn ' + n + ' mã. Cứ quét tiếp, đừng đóng trang. ' : '') +
+      (tagFailed.length ? 'Chưa đọc được mã SP của: ' + tagFailed.join(', ') + '. Quét lại các tem này để thử lần nữa.' : '');
+  }
+  function queueTag(code, shot) {
+    if (tagQueue.some(q => q.code === code)) return;
+    tagFailed = tagFailed.filter(c => c !== code);
+    tagQueue.push({ code: code, shot: shot, tries: 0 }); renderTagBox(); nextTag();
+  }
+  function nextTag() {
+    if (tagBusy || !tagQueue.length) return;
+    const q = tagQueue[0]; tagBusy = true; q.tries++;
+    let retry = true, wait = 300;
+    run('geminiReadTag', q.shot, 'image/jpeg', pinVal()).then(g => {
+      retry = false; // Gemini đã trả lời: chỉ thử lại khi lỗi mạng hoặc Gemini bận
+      // Chỉ tự lưu khi Gemini đọc ra đúng mã vạch vừa quét và có mã SP, để không gán nhầm tem khác
+      const maSP = String(g.maSP || '').trim();
+      if (norm(g.barcode) !== q.code || !maSP) throw new Error('không khớp');
+      const p = { barcode: q.code, maSP: maSP, ten: String(g.ten || '').trim() || maSP, gia: g.gia || '', namSX: g.namSX || '',
+                  chatLieu: g.chatLieu || '', ghiChu: 'Gemini tự đọc tem ' + new Date().toLocaleDateString('vi-VN') };
+      retry = true;
+      return run('saveProduct', p, $('pin').value).then(() => { tagQueue.shift(); showTagInfo(p); });
+    }).catch(e => {
+      console.log('Đọc tem ' + q.code + ': ' + e.message);
+      if (retry && q.tries < 4) { wait = 15000; return; }
+      tagQueue.shift(); tagFailed.push(q.code);
+    }).then(() => { tagBusy = false; renderTagBox(); setTimeout(nextTag, wait); });
+  }
+  function showTagInfo(p) {
+    toast('Đã bổ sung: ' + p.maSP, 2200); dashLoaded = 0;
+    $('recent').querySelectorAll('li[data-bc="' + p.barcode + '"]').forEach(li => {
+      li.dataset.name = p.ten; li.querySelector('.t').textContent = p.ten;
+    });
+    if (current && current.barcode === p.barcode && !$('resultCard').classList.contains('hidden')) {
+      current.name = p.ten;
+      $('resultCard').classList.remove('warn'); $('rName').textContent = p.ten; $('rActions').innerHTML = '';
+      $('rInfo').textContent = [p.barcode, p.maSP, money(p.gia)].filter(Boolean).join(' · ');
+    }
   }
 
   // ---------- Gemini đọc tem ----------
