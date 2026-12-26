@@ -51,11 +51,13 @@
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
   .manual { display:flex; gap:8px; margin-top:6px; }
   .manual button { flex:0 0 72px; }
-  #reader { position:relative; width:100%; height:220px; border-radius:14px; overflow:hidden; background:#000; margin-top:10px; }
-  #reader video { width:100% !important; height:220px !important; object-fit:cover; display:block; }
+  #reader { position:relative; width:100%; height:240px; border-radius:14px; overflow:hidden; background:#000; margin-top:10px; }
+  #reader video { width:100%; height:240px; object-fit:cover; display:block; }
   #reader .hint { position:absolute; left:0; right:0; bottom:0; padding:5px 8px; font-size:12px; text-align:center; color:#fff; background:rgba(0,0,0,.45); z-index:2; }
   #reader .aim { position:absolute; left:8%; right:8%; top:50%; height:2px; background:rgba(239,68,68,.9); box-shadow:0 0 8px rgba(239,68,68,.9); z-index:2; }
-  #reader.paused video { opacity:.35; }
+  #reader .done { position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:4px; padding:10px; color:#fff; background:rgba(22,163,74,.88); z-index:3; font-size:15px; }
+  #reader .done b { font-size:24px; }
+  #reader.saved .done { display:flex; }
   .cfbig { font-size:20px; font-weight:800; margin:2px 0 4px; }
   #confirmCard { border:2px solid var(--blue); }
   #confirmCard .btns button { flex:1 1 120px; padding:15px; font-size:17px; }
@@ -174,6 +176,7 @@
     <div class="card" id="scanCard">
       <button id="btnPhoto" class="bigscan" type="button"><svg class="i"><use id="bigIcon" href="#i-cam"/></svg><span id="bigLbl">Chụp mã vạch</span></button>
       <div id="reader" class="hidden"></div>
+      <div id="otherWays">
       <div class="grid2">
         <button id="btnCam" class="sec" type="button"><svg class="i"><use id="secIcon" href="#i-video"/></svg><span id="camLbl">Camera trực tiếp</span></button>
         <button id="btnGemini" class="sec" type="button"><svg class="i"><use href="#i-spark"/></svg>Gemini đọc tem</button>
@@ -182,6 +185,7 @@
       <div class="manual">
         <input id="manual" inputmode="numeric" autocomplete="off" placeholder="Mã vạch 13 số">
         <button id="btnManual" type="button">Ghi</button>
+      </div>
       </div>
       <div id="pendingBox" class="pending hidden"></div>
       <input id="filePhoto" type="file" accept="image/*" capture="environment" class="hidden">
@@ -374,6 +378,9 @@
     return (10 - s % 10) % 10 === chk;
   }
   let audioCtx;
+  function beepUnlock() { // iPhone chỉ cho phát tiếng nếu mở âm thanh ngay lúc bấm nút
+    try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (e) {}
+  }
   function beep(ok) {
     try {
       audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
@@ -385,7 +392,7 @@
   }
 
   // ---------- trạng thái ----------
-  let mode = 'confirm'; // luôn xác nhận trước khi ghi
+  let mode = 'auto'; // đọc được mã là ghi luôn, không hỏi lại
   let pending = store.get('pending', []);
   let lastCode = '', lastTime = 0, pendingConfirm = null, current = null;
 
@@ -488,7 +495,6 @@
     $('cfInfo').textContent = '';
     $('cfQty').value = QTY;
     $('cfSave').disabled = false;
-    pauseCam();
     $('confirmCard').classList.remove('hidden');
     $('confirmCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     run('lookupBarcode', code, pinVal()).then(r => {
@@ -512,9 +518,9 @@
     const p = payload(code, qty, method);
     toast('Đang ghi ' + code + '...', 1500);
     return run('recordScan', p).then(r => {
-      beep(!!(r.product && r.product.maSP) || !r.isNew);
-      if (r.isNew || !(r.product && r.product.maSP)) showResult(r);
-      else { $('resultCard').classList.add('hidden'); toast('Đã ghi: ' + (r.product.ten || r.barcode) + ' ×' + r.qty, 2200); }
+      if (method !== 'Camera') beep(!!(r.product && r.product.maSP) || !r.isNew);
+      if (Date.now() > editUntil) showResult(r); // đang sửa số lượng dở thì không thay thẻ kết quả
+      toast('Đã ghi: ' + (r.product && r.product.ten || r.barcode) + ' ×' + r.qty, 2200);
       setStats(r.stats);
       addRecent({ time: nowTime(), barcode: r.barcode, ten: r.product.ten, qty: r.qty, id: r.id });
       dashLoaded = 0;
@@ -561,7 +567,7 @@
       b.onclick = () => { geminiTarget = r.barcode; $('fileGemini').click(); };
       $('rActions').appendChild(b);
     }
-    c.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (!camOn) c.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   // ---------- bộ đọc mã vạch (ZXing-C++ 3.1.9, đặt sẵn trong thư mục lib) ----------
@@ -592,39 +598,63 @@
     for (let i = 0; i < n; i++) d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = a[i];
     return im;
   }
-  async function readCodes(canvas, soft) {
+  // Làm sắc ảnh mất nét: cộng thêm phần chênh lệch giữa ảnh và bản mờ của nó (r: bán kính, k: độ mạnh).
+  function sharpen(im, r, k) {
+    const w = im.width, h = im.height, d = im.data, n = w * h;
+    soften(im);
+    let a = new Float32Array(n), b = new Float32Array(n);
+    for (let i = 0; i < n; i++) a[i] = d[i * 4];
+    const box = (count, len, step, next) => {
+      for (let c = 0; c < count; c++) {
+        const o = c * next; let sum = 0;
+        const at = i => a[o + Math.max(0, Math.min(len - 1, i)) * step];
+        for (let i = -r; i <= r; i++) sum += at(i);
+        for (let i = 0; i < len; i++) { b[o + i * step] = sum / (2 * r + 1); sum += at(i + r + 1) - at(i - r); }
+      }
+      const t = a; a = b; b = t;
+    };
+    box(h, w, 1, w); box(h, w, 1, w); box(w, h, w, 1); box(w, h, w, 1);
+    for (let i = 0; i < n; i++) { const v = d[i * 4]; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v + k * (v - a[i]); }
+    return im;
+  }
+  // how: false = để nguyên, true = làm mờ nhẹ, [r, k] = làm sắc
+  async function readCodes(canvas, how) {
     const im = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
-    const found = await ZXingWASM.readBarcodes(soft ? soften(im) : im, ZOPT);
+    const found = await ZXingWASM.readBarcodes(!how ? im : how === true ? soften(im) : sharpen(im, how[0], how[1]), ZOPT);
     return Array.from(new Set(found.map(f => norm(f.text)).filter(t => t && validEan(t))));
   }
   // Ảnh lóa/nhiễu đôi khi cho ra mã sai mà vẫn đúng số kiểm tra, nên chỉ nhận mã khi nhiều lần đọc cho cùng kết quả.
-  // Mã Việt Nam (893) cần 2 lần, mã khác cần 3 lần, và phải hơn mã đứng nhì ít nhất 2 lần.
+  // Mã Việt Nam (893) cần 3 lần, mã khác cần 4 lần, và phải hơn mã đứng nhì ít nhất 2 lần.
   function winner(votes) {
     const top = Object.keys(votes).sort((x, y) => votes[y] - votes[x]);
     if (!top.length) return '';
-    const need = /^893\d{10}$/.test(top[0]) ? 2 : 3;
+    const need = /^893\d{10}$/.test(top[0]) ? 3 : 4;
     return votes[top[0]] >= need && votes[top[0]] - (votes[top[1]] || 0) >= 2 ? top[0] : '';
   }
 
   // ---------- camera trực tiếp ----------
-  let stream = null, camOn = false, camPaused = false, camRun = 0, camHist = [];
+  let stream = null, camOn = false, camRun = 0, camZoom = 1, editUntil = 0;
+  const holdCam = () => { editUntil = Date.now() + 8000; }; // đang sửa số lượng thì tạm không ghi mã mới
 
   function startCam() {
     const my = ++camRun, box = $('reader');
-    box.classList.remove('hidden', 'paused');
-    box.innerHTML = '<video playsinline muted autoplay></video><div class="aim"></div><div class="hint">Đưa mã vạch sọc vào khung (không phải ô QR)</div>';
+    beepUnlock();
+    box.classList.remove('hidden', 'saved');
+    box.innerHTML = '<video playsinline muted autoplay></video><div class="aim"></div><div class="hint">Đang mở camera...</div><div class="done"></div>';
     const video = box.querySelector('video');
     $('btnCam').disabled = $('btnPhoto').disabled = true;
+    const size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
     const open = navigator.mediaDevices && navigator.mediaDevices.getUserMedia
-      ? navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } })
+      ? navigator.mediaDevices.getUserMedia({ audio: false, video: Object.assign({ facingMode: 'environment' }, size) })
       : Promise.reject(new Error('Trình duyệt không hỗ trợ'));
     Promise.all([open, loadReader()]).then(async ([s]) => {
       if (my !== camRun) { s.getTracks().forEach(t => t.stop()); return; }
       stream = s; video.srcObject = s;
-      s.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
       await video.play();
+      camZoom = await tuneCam(s.getVideoTracks()[0], size) ? 1 : 1.6;
+      video.style.transform = 'scale(' + camZoom + ')';
       if (my !== camRun) return;
-      camOn = true; camPaused = false; camHist = []; camLabel();
+      camOn = true; camLabel();
       scanLoop(video, my);
     }).catch(e => {
       open.then(s => s.getTracks().forEach(t => t.stop()), () => {});
@@ -633,58 +663,93 @@
       const name = (e && e.name !== 'Error' && e.name) || String(e && e.message || e || '');
       let why = 'Trình duyệt không cho mở camera trực tiếp trong trang này';
       if (/bộ đọc/.test(name)) why = 'Kiểm tra mạng rồi thử lại';
+      else if (/NotAllowed/i.test(name)) why = 'Chưa cấp quyền camera cho trang này. Vào cài đặt trình duyệt, cho phép Camera rồi tải lại trang';
       else if (/NotFound|Overconstrained/i.test(name)) why = 'Không tìm thấy camera sau';
       else if (/NotReadable/i.test(name)) why = 'Camera đang được app khác dùng';
-      showResult({ error: why + ' (' + name.slice(0, 60) + '). Hoặc dùng nút chụp ảnh mã vạch: chụp xong app tự đọc mã.' });
+      showResult({ error: why + ' (' + name.slice(0, 60) + ').' });
     }).finally(() => { $('btnCam').disabled = $('btnPhoto').disabled = false; });
   }
-  // Mỗi khung hình đọc theo một kiểu khác nhau: [tỉ lệ, làm mờ, góc xoay]
-  const CAM_WAYS = [[1, true, 0], [0.6, false, 0], [0.45, true, 0], [0.85, false, 0], [0.55, true, 10], [0.55, true, -10]];
+  // Điện thoại không lấy nét được khi quá gần tem, nên phóng to 2 lần để người quét cầm máy ở khoảng cách nét.
+  // Trả về true nếu camera tự phóng to được; nếu không thì phóng to bằng phần mềm.
+  async function tuneCam(track, size) {
+    try {
+      const cap = track.getCapabilities ? track.getCapabilities() : {}, want = {};
+      if (cap.focusMode && cap.focusMode.indexOf('continuous') >= 0) want.focusMode = 'continuous';
+      const zoom = cap.zoom && cap.zoom.max >= 1.5 ? Math.min(2, cap.zoom.max) : 0;
+      if (zoom) want.zoom = zoom;
+      if (!Object.keys(want).length) return false;
+      await track.applyConstraints(Object.assign({}, size, { advanced: [want] }));
+      return zoom > 0 && (track.getSettings().zoom || 0) >= 1.4;
+    } catch (e) { return false; }
+  }
+  // Trên Android có thêm bộ đọc sẵn của máy, dùng song song như một lượt đọc nữa.
+  let nativeDet = null;
+  if ('BarcodeDetector' in window) {
+    BarcodeDetector.getSupportedFormats().then(f => {
+      f = f.filter(x => ['ean_13', 'ean_8', 'upc_a', 'code_128', 'code_39'].indexOf(x) >= 0);
+      if (f.length) nativeDet = new BarcodeDetector({ formats: f });
+    }).catch(() => {});
+  }
+  // Mỗi khung hình đọc theo một kiểu khác nhau: [tỉ lệ, cách xử lý ảnh, góc xoay]
+  const CAM_WAYS = [[0.8, false, 0], [0.8, [2, 3], 0], [0.6, true, 0], [0.6, [2, 5], 0], [0.6, false, 0], [0.45, true, 0], [0.8, [3, 5], 0], [0.6, false, 10], [0.6, [2, 3], -10]];
   async function scanLoop(video, my) {
     const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
-    let turn = 0;
+    const hint = $('reader').querySelector('.hint');
+    let turn = 0, hist = [], tick = Date.now();
+    const seen = {}; // mã đã ghi -> lần cuối còn thấy trong khung
     while (my === camRun) {
-      if (!camPaused && video.videoWidth && video.clientWidth) {
+      if (video.videoWidth && video.clientWidth && Date.now() > editUntil) {
         // chỉ đọc đúng phần đang thấy trong khung, tránh đọc nhầm tem bên cạnh
         const vw = video.videoWidth, vh = video.videoHeight;
-        const k = Math.max(video.clientWidth / vw, video.clientHeight / vh);
+        const k = Math.max(video.clientWidth / vw, video.clientHeight / vh) * camZoom;
         const sw = video.clientWidth / k, sh = video.clientHeight / k;
-        const [zoom, soft, deg] = CAM_WAYS[turn++ % CAM_WAYS.length], s = zoom * Math.min(1, 1280 / sw);
+        const [zoom, how, deg] = CAM_WAYS[turn % CAM_WAYS.length], s = zoom * Math.min(2, 1080 / sw);
         c.width = Math.round(sw * s); c.height = Math.round(sh * s);
-        g.translate(c.width / 2, c.height / 2); g.rotate(deg * Math.PI / 180);
-        g.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, -c.width / 2, -c.height / 2, c.width, c.height);
+        const nw = c.width, nh = c.height;
+        g.translate(nw / 2, nh / 2); g.rotate(deg * Math.PI / 180);
+        g.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, -nw / 2, -nh / 2, nw, nh);
         try {
-          const codes = await readCodes(c, soft);
+          let codes = await readCodes(c, how);
+          if (nativeDet) {
+            try { codes = codes.concat((await nativeDet.detect(c)).map(f => norm(f.rawValue)).filter(t => t && validEan(t))); }
+            catch (e) { nativeDet = null; }
+          }
           if (my !== camRun) return;
-          const now = Date.now(), votes = {};
-          codes.forEach(code => camHist.push({ code: code, t: now }));
-          camHist = camHist.filter(h => now - h.t < 2000);
-          camHist.forEach(h => votes[h.code] = (votes[h.code] || 0) + 1);
+          const now = Date.now(); turn++;
+          hist.push(codes); if (hist.length > 12) hist.shift();
+          codes.forEach(t => { if (seen[t]) seen[t] = { t: now, turn: turn }; });
+          const votes = {};
+          hist.forEach(l => l.forEach(t => votes[t] = (votes[t] || 0) + 1));
           const w = winner(votes);
-          if (w && !camPaused) { camHist = []; onDecoded(w, 'Camera'); }
+          Object.keys(seen).forEach(t => { if (now - seen[t].t > 2000 && turn - seen[t].turn > 6) delete seen[t]; });
+          // Cùng một mã: chỉ ghi tiếp khi tem đã rời khung (không thấy ít nhất 2 giây và 6 lượt đọc), tránh đếm trùng.
+          if (w && !seen[w]) { seen[w] = { t: now, turn: turn }; hist = []; camSaved(w); }
+          if (turn % 5 === 0) {
+            hint.textContent = 'Để tem cách máy 15–20 cm, vạch nằm ngang · ' + vw + '×' + vh + ' · ' + (5000 / Math.max(1, now - tick)).toFixed(0) + ' lần/giây';
+            tick = now;
+          }
         } catch (e) { console.log(e); }
       }
-      await new Promise(r => setTimeout(r, 60));
+      await new Promise(r => setTimeout(r, 30));
     }
+  }
+  function camSaved(code) {
+    const box = $('reader');
+    beep(true);
+    box.querySelector('.done').innerHTML = '✓ Đã đọc<b>' + esc(code) + '</b>Đưa tem ra khỏi khung để quét cái tiếp theo';
+    box.classList.add('saved');
+    setTimeout(() => box.classList.remove('saved'), 1300);
+    save(code, QTY, 'Camera');
   }
   function camLabel() {
     if (STANDALONE) $('bigLbl').textContent = camOn ? 'Tắt camera' : 'Bật camera quét liên tục';
     else $('camLbl').textContent = camOn ? 'Tắt camera' : 'Camera trực tiếp';
   }
-  function pauseCam() {
-    if (!camOn) return;
-    camPaused = true; $('reader').classList.add('paused');
-  }
-  function resumeCam() {
-    lastTime = Date.now(); // không đọc lại ngay mã vừa xử lý
-    if (!camOn) return;
-    camHist = []; camPaused = false; $('reader').classList.remove('paused');
-  }
   function stopCam() {
     camRun++;
     if (stream) stream.getTracks().forEach(t => t.stop());
-    stream = null; camOn = camPaused = false; camLabel();
-    $('reader').classList.add('hidden'); $('reader').classList.remove('paused');
+    stream = null; camOn = false; camLabel();
+    $('reader').classList.add('hidden');
   }
 
   // ---------- đọc mã từ ảnh chụp ----------
@@ -801,6 +866,7 @@
 
   // ---------- sửa số lượng ----------
   function openEdit(it) {
+    holdCam();
     const c = $('resultCard');
     c.classList.remove('hidden', 'warn', 'err');
     $('rActions').innerHTML = '';
@@ -820,7 +886,7 @@
     $('rQtySave').disabled = true;
     const it = current;
     run('updateScanQty', it.id, q, $('pin').value).then(r => {
-      it.qty = r.qty;
+      it.qty = r.qty; editUntil = 0;
       $('rInfo').innerHTML = esc(it.barcode) + ' · ghi ' + r.qty + '<br>Tổng đã đếm mã này: <b>' + esc(r.counted) + '</b>';
       $('rTime').textContent = nowTime() + ' · đã sửa số lượng';
       setStats(r.stats);
@@ -919,7 +985,7 @@
   $('btnCam').onclick = () => STANDALONE ? $('filePhoto').click() : (camOn ? stopCam() : startCam());
   if (STANDALONE) {
     $('bigIcon').setAttribute('href', '#i-video'); $('secIcon').setAttribute('href', '#i-cam');
-    $('camLbl').textContent = 'Chụp ảnh'; camLabel();
+    $('otherWays').classList.add('hidden'); camLabel(); // trang ngoài chỉ dùng quét liên tục
   }
   function unlock() {
     const v = $('lockPin').value.trim(); if (!v) return;
@@ -951,16 +1017,17 @@
     if (!(q >= 1)) { toast('Số lượng phải từ 1 trở lên'); return; }
     const pc = pendingConfirm; pendingConfirm = null;
     $('confirmCard').classList.add('hidden');
-    save(pc.code, q, pc.method).then(resumeCam, resumeCam);
+    save(pc.code, q, pc.method);
   }
   $('cfSave').onclick = confirmSave;
   $('cfQty').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); confirmSave(); } });
-  $('cfCancel').onclick = () => { pendingConfirm = null; $('confirmCard').classList.add('hidden'); resumeCam(); };
+  $('cfCancel').onclick = () => { pendingConfirm = null; $('confirmCard').classList.add('hidden'); };
 
   document.querySelectorAll('#rEdit .step').forEach(b => b.onclick = () => {
     const i = $('rQty'); i.value = Math.max(1, (Number(i.value) || 0) + Number(b.dataset.e));
   });
   $('rQtySave').onclick = saveQty;
+  $('rEdit').addEventListener('click', holdCam); $('rQty').addEventListener('input', holdCam);
   $('rQty').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveQty(); } });
 
   $('recent').addEventListener('click', e => {
